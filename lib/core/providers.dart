@@ -16,6 +16,7 @@ import 'sync/google_auth_manager.dart';
 import 'sync/drive_backup_service.dart';
 import 'sync/gmail_sync_service.dart';
 import 'sync/backup_orchestrator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../features/cards_loans/utils/card_timeline_helper.dart';
 
@@ -291,6 +292,13 @@ class Holdings extends _$Holdings {
     ref.invalidateSelf();
     await future;
   }
+
+  Future<void> removeHolding(int id) async {
+    final dbService = ref.read(databaseServiceProvider);
+    await dbService.deleteHolding(id);
+    ref.invalidateSelf();
+    await future;
+  }
 }
 
 // --- BUDGETS NOTIFIER ---
@@ -510,6 +518,37 @@ double netWorth(NetWorthRef ref) {
   return holdings + cashBank + receivables - cards - debts;
 }
 
+@riverpod
+class InsightsExcludedCategories extends _$InsightsExcludedCategories {
+  @override
+  List<String> build() {
+    _loadExclusions();
+    return [];
+  }
+
+  Future<void> _loadExclusions() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList('insights_excluded_categories') ?? [];
+      state = list;
+    } catch (_) {}
+  }
+
+  Future<void> toggleCategory(String category) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final updated = List<String>.from(state);
+      if (updated.contains(category)) {
+        updated.remove(category);
+      } else {
+        updated.add(category);
+      }
+      await prefs.setStringList('insights_excluded_categories', updated);
+      state = updated;
+    } catch (_) {}
+  }
+}
+
 // --- MONTHLY ANALYTICS PROVIDERS ---
 @riverpod
 Map<String, double> monthlyCategoryDistribution(
@@ -518,13 +557,22 @@ Map<String, double> monthlyCategoryDistribution(
   required String type,
 }) {
   final txs = ref.watch(transactionsProvider).valueOrNull ?? [];
+  final excluded = ref.watch(insightsExcludedCategoriesProvider);
   final distribution = <String, double>{};
   for (final tx in txs) {
     if (tx.transactionType == type &&
         tx.timestamp.year == month.year &&
         tx.timestamp.month == month.month) {
       final cat = tx.category.isEmpty ? 'Other' : tx.category;
-      distribution[cat] = (distribution[cat] ?? 0.0) + tx.amount;
+      if (excluded.contains(cat)) {
+        continue;
+      }
+      double amount = tx.amount;
+      if (tx.isSplit) {
+        final lentAmount = tx.splitDetails.fold<double>(0.0, (sum, detail) => sum + detail.amount);
+        amount = (amount - lentAmount).clamp(0.0, double.infinity);
+      }
+      distribution[cat] = (distribution[cat] ?? 0.0) + amount;
     }
   }
   return distribution;
@@ -533,14 +581,24 @@ Map<String, double> monthlyCategoryDistribution(
 @riverpod
 Map<String, double> monthlyCashFlow(MonthlyCashFlowRef ref, DateTime month) {
   final txs = ref.watch(transactionsProvider).valueOrNull ?? [];
+  final excluded = ref.watch(insightsExcludedCategoriesProvider);
   double income = 0.0;
   double expense = 0.0;
   for (final tx in txs) {
     if (tx.timestamp.year == month.year && tx.timestamp.month == month.month) {
+      final cat = tx.category.isEmpty ? 'Other' : tx.category;
+      if (excluded.contains(cat)) {
+        continue;
+      }
       if (tx.transactionType == 'income') {
         income += tx.amount;
       } else if (tx.transactionType == 'expense') {
-        expense += tx.amount;
+        double amount = tx.amount;
+        if (tx.isSplit) {
+          final lentAmount = tx.splitDetails.fold<double>(0.0, (sum, detail) => sum + detail.amount);
+          amount = (amount - lentAmount).clamp(0.0, double.infinity);
+        }
+        expense += amount;
       }
     }
   }

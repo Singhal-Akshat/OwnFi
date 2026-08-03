@@ -96,7 +96,7 @@ final netWorthProvider = AutoDisposeProvider<double>.internal(
 
 typedef NetWorthRef = AutoDisposeProviderRef<double>;
 String _$monthlyCategoryDistributionHash() =>
-    r'a960e76e9820c7dbddaf69ec5c61a9d46522ca7d';
+    r'4b387aa5fb5882831effbb2fd8199d2d582fea10';
 
 /// Copied from Dart SDK
 class _SystemHash {
@@ -266,7 +266,7 @@ class _MonthlyCategoryDistributionProviderElement
   String get type => (origin as MonthlyCategoryDistributionProvider).type;
 }
 
-String _$monthlyCashFlowHash() => r'101158449a0c458ef8dd12c4554234ee7b39a5b8';
+String _$monthlyCashFlowHash() => r'72c24956b123f1c0e36a8d196940623a9c8780df';
 
 /// See also [monthlyCashFlow].
 @ProviderFor(monthlyCashFlow)
@@ -535,7 +535,7 @@ final backupOrchestratorProvider = Provider<BackupOrchestrator>.internal(
 
 typedef BackupOrchestratorRef = ProviderRef<BackupOrchestrator>;
 String _$filteredTransactionsHash() =>
-    r'8dfe59bf4ba331a599734554a19e362f74c11575';
+    r'7f732a452db76997f0b64c7d4863208eb6db6a48';
 
 /// See also [filteredTransactions].
 @ProviderFor(filteredTransactions)
@@ -611,7 +611,7 @@ final loansProvider = AsyncNotifierProvider<Loans, List<Loan>>.internal(
 );
 
 typedef _$Loans = AsyncNotifier<List<Loan>>;
-String _$holdingsHash() => r'3750fdef7855b27665e2f92e79a077ee9c3bc96e';
+String _$holdingsHash() => r'875531afa23b0475b57eff90cc7249a9d8db8c76';
 
 /// See also [Holdings].
 @ProviderFor(Holdings)
@@ -640,7 +640,7 @@ final budgetsProvider = AsyncNotifierProvider<Budgets, List<Budget>>.internal(
 );
 
 typedef _$Budgets = AsyncNotifier<List<Budget>>;
-String _$alertsHash() => r'ebcaaa7ef6168a6c8ba3035c0f62421feaa95680';
+String _$alertsHash() => r'd0157bc7aa2536fbe386bf34042a5bf3cba13b79';
 
 /// See also [Alerts].
 @ProviderFor(Alerts)
@@ -670,5 +670,22 @@ final subscriptionsProvider =
 );
 
 typedef _$Subscriptions = AsyncNotifier<List<Subscription>>;
+String _$insightsExcludedCategoriesHash() =>
+    r'bc21c854d250dcf472c6a7d586c63eebadfd9613';
+
+/// See also [InsightsExcludedCategories].
+@ProviderFor(InsightsExcludedCategories)
+final insightsExcludedCategoriesProvider = AutoDisposeNotifierProvider<
+    InsightsExcludedCategories, List<String>>.internal(
+  InsightsExcludedCategories.new,
+  name: r'insightsExcludedCategoriesProvider',
+  debugGetCreateSourceHash: const bool.fromEnvironment('dart.vm.product')
+      ? null
+      : _$insightsExcludedCategoriesHash,
+  dependencies: null,
+  allTransitiveDependencies: null,
+);
+
+typedef _$InsightsExcludedCategories = AutoDisposeNotifier<List<String>>;
 // ignore_for_file: type=lint
 // ignore_for_file: subtype_of_sealed_class, invalid_use_of_internal_member, invalid_use_of_visible_for_testing_member

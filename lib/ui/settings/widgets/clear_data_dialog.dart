@@ -5,7 +5,6 @@ import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:my_personal_tracker/core/theme.dart';
 import 'package:my_personal_tracker/core/database_service.dart';
-import 'package:my_personal_tracker/core/sync/google_auth_manager.dart';
 import 'package:my_personal_tracker/core/providers.dart';
 
 class ClearDataDialog extends ConsumerStatefulWidget {
@@ -175,6 +174,10 @@ class _ClearDataDialogState extends ConsumerState<ClearDataDialog> {
       title = 'Clear All Debts & Loans';
       warning =
           'This will permanently delete all active loans and debtor/creditor ledgers. Your cards and bank accounts will remain intact.';
+    } else if (widget.type == 'investments') {
+      title = 'Clear All Investments';
+      warning =
+          'This will permanently delete all holdings and investment portfolio data from this device. Your transaction history, cards, and bank accounts will remain intact.';
     } else if (widget.type == 'sync_history') {
       title = 'Reset Sync History';
       warning =
@@ -272,12 +275,23 @@ class _ClearDataDialogState extends ConsumerState<ClearDataDialog> {
                     onPressed: !_canDelete
                         ? null
                         : () async {
+                            // Capture references to necessary providers and services before popping/unmounting
+                            final databaseService = ref.read(databaseServiceProvider);
+                            final googleAuth = ref.read(googleAuthManagerProvider);
+                            final transactionsNotifier = ref.read(transactionsProvider.notifier);
+                            final creditCardsNotifier = ref.read(creditCardsProvider.notifier);
+                            final bankAccountsNotifier = ref.read(bankAccountsProvider.notifier);
+                            final loansNotifier = ref.read(loansProvider.notifier);
+                            final holdingsNotifier = ref.read(holdingsProvider.notifier);
                             final messenger = ScaffoldMessenger.of(context);
-                            Navigator.pop(context); // Close confirm dialog
 
                             // Trigger security authentication layer
                             final authenticated = await _authenticateUserForClear(context);
                             if (authenticated) {
+                              if (context.mounted) {
+                                Navigator.pop(context); // Close confirm dialog
+                              }
+
                               // Clear DB based on type
                               if (widget.type == 'sync_history') {
                                 final prefs = await SharedPreferences.getInstance();
@@ -286,7 +300,7 @@ class _ClearDataDialogState extends ConsumerState<ClearDataDialog> {
 
                                 await _storage.delete(key: 'last_sms_sync_time');
                                 await _storage.delete(key: 'last_email_sync_time');
-                                final accounts = await ref.read(googleAuthManagerProvider).getLinkedAccounts();
+                                final accounts = await googleAuth.getLinkedAccounts();
                                 for (var acc in accounts) {
                                   await _storage.delete(key: 'last_gmail_sync_time_${acc.email}');
                                 }
@@ -298,33 +312,41 @@ class _ClearDataDialogState extends ConsumerState<ClearDataDialog> {
                                   ),
                                 );
                               } else if (widget.type == 'transactions') {
-                                await ref.read(databaseServiceProvider).clearAllTransactions();
+                                await databaseService.clearAllTransactions();
                                 await _storage.delete(key: 'last_sms_sync_time');
                                 await _storage.delete(key: 'last_email_sync_time');
-                                ref.read(transactionsProvider.notifier).loadTransactions();
-                                ref.read(creditCardsProvider.notifier).loadCreditCards();
-                                ref.read(bankAccountsProvider.notifier).loadBankAccounts();
+                                transactionsNotifier.loadTransactions();
+                                creditCardsNotifier.loadCreditCards();
+                                bankAccountsNotifier.loadBankAccounts();
                               } else if (widget.type == 'loans') {
-                                await ref.read(databaseServiceProvider).clearAllLoans();
-                                ref.read(loansProvider.notifier).loadLoans();
+                                await databaseService.clearAllLoans();
+                                loansNotifier.loadLoans();
+                              } else if (widget.type == 'investments') {
+                                await databaseService.clearHoldings();
+                                holdingsNotifier.loadHoldings();
                               } else {
-                                await ref.read(databaseServiceProvider).clearAllData();
+                                await databaseService.clearAllData();
                                 await _storage.delete(key: 'last_sms_sync_time');
                                 await _storage.delete(key: 'last_email_sync_time');
-                                ref.read(transactionsProvider.notifier).loadTransactions();
-                                ref.read(creditCardsProvider.notifier).loadCreditCards();
-                                ref.read(bankAccountsProvider.notifier).loadBankAccounts();
-                                ref.read(loansProvider.notifier).loadLoans();
-                                ref.read(holdingsProvider.notifier).loadHoldings();
+                                transactionsNotifier.loadTransactions();
+                                creditCardsNotifier.loadCreditCards();
+                                bankAccountsNotifier.loadBankAccounts();
+                                loansNotifier.loadLoans();
+                                holdingsNotifier.loadHoldings();
                               }
 
-                              messenger.showSnackBar(
-                                const SnackBar(
-                                  content: Text('Selected data successfully cleared from the database.'),
-                                  backgroundColor: Colors.redAccent,
-                                ),
-                              );
+                              if (widget.type != 'sync_history') {
+                                messenger.showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Selected data successfully cleared from the database.'),
+                                    backgroundColor: Colors.redAccent,
+                                  ),
+                                );
+                              }
                             } else {
+                              if (context.mounted) {
+                                Navigator.pop(context); // Close confirm dialog
+                              }
                               messenger.showSnackBar(
                                 const SnackBar(
                                   content: Text('Authentication failed. Data was not deleted.'),

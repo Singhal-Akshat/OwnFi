@@ -47,6 +47,7 @@ import 'widgets/webdav_sync_dialog.dart';
 import 'widgets/skipped_messages_log_dialog.dart';
 import 'widgets/budget_dialog.dart';
 import 'model_download_page.dart';
+import 'insights_categories_page.dart';
 import '../../features/expenses/ui/widgets/transaction_dialogs.dart';
 import '../../features/expenses/ui/widgets/export_dialog.dart';
 import 'widgets/sync_review_helper.dart';
@@ -387,6 +388,33 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                 const Divider(height: 1, color: AppColors.glassBorder),
                 ListTile(
                   title: const Text(
+                    'Insights Category Settings',
+                    style: TextStyle(fontSize: 14),
+                  ),
+                  subtitle: const Text(
+                    'Choose which categories to include in insights charts',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  trailing: const Icon(
+                    Icons.visibility_outlined,
+                    size: 20,
+                    color: AppColors.neonTeal,
+                  ),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const InsightsCategoriesPage(),
+                      ),
+                    );
+                  },
+                ),
+                const Divider(height: 1, color: AppColors.glassBorder),
+                ListTile(
+                  title: const Text(
                     'Budget & Limit Configurations',
                     style: TextStyle(fontSize: 14),
                   ),
@@ -666,6 +694,27 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                   ),
                   onTap: () =>
                       ClearDataDialog.show(context, type: 'loans'),
+                ),
+                const Divider(height: 1, color: AppColors.glassBorder),
+                ListTile(
+                  title: const Text(
+                    'Clear All Investments',
+                    style: TextStyle(fontSize: 14, color: Colors.orangeAccent),
+                  ),
+                  subtitle: const Text(
+                    'Erases all stock, mutual fund, and stable asset holdings. Transactions remain intact.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  trailing: const Icon(
+                    Icons.trending_up_rounded,
+                    size: 20,
+                    color: Colors.orangeAccent,
+                  ),
+                  onTap: () =>
+                      ClearDataDialog.show(context, type: 'investments'),
                 ),
                 const Divider(height: 1, color: AppColors.glassBorder),
                 ListTile(

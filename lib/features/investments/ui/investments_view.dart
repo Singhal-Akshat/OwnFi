@@ -348,8 +348,7 @@ class _InvestmentsViewState extends ConsumerState<InvestmentsView>
                               final isNegative = ret < 0;
 
                               return _buildHoldingItem(
-                                h.symbol,
-                                h.name,
+                                h,
                                 '${h.quantity.toStringAsFixed(0)} Qty',
                                 'Avg: ₹${h.buyAvgPrice.toStringAsFixed(0)}',
                                 'Current: ₹${h.currentPrice.toStringAsFixed(0)}',
@@ -377,8 +376,7 @@ class _InvestmentsViewState extends ConsumerState<InvestmentsView>
                               final isNegative = ret < 0;
 
                               return _buildHoldingItem(
-                                h.symbol,
-                                h.name,
+                                h,
                                 '${h.quantity.toStringAsFixed(0)} Units',
                                 'Avg NAV: ₹${h.buyAvgPrice.toStringAsFixed(1)}',
                                 'Current NAV: ₹${h.currentPrice.toStringAsFixed(1)}',
@@ -406,8 +404,7 @@ class _InvestmentsViewState extends ConsumerState<InvestmentsView>
                               final isNegative = ret < 0;
 
                               return _buildHoldingItem(
-                                h.symbol,
-                                h.name,
+                                h,
                                 '₹${h.quantity.toStringAsFixed(0)} Amount',
                                 'Avg Price: ₹${h.buyAvgPrice.toStringAsFixed(1)}',
                                 'Current Value: ₹${h.currentPrice.toStringAsFixed(1)}',
@@ -426,59 +423,87 @@ class _InvestmentsViewState extends ConsumerState<InvestmentsView>
   }
 
   Widget _buildHoldingItem(
-    String symbol,
-    String name,
+    Holding holding,
     String qty,
     String avg,
     String current,
     String returns,
   ) {
     final isNegative = returns.startsWith('-');
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: GlassBlur(
-        borderRadius: 16,
-        useBlur: false,
-        child: ListTile(
-          title: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                symbol,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
+    return Dismissible(
+      key: ValueKey(holding.id),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 20),
+        margin: const EdgeInsets.only(bottom: 12),
+        decoration: BoxDecoration(
+          color: Colors.redAccent.withOpacity(0.2),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: const Icon(
+          Icons.delete_sweep_rounded,
+          color: Colors.redAccent,
+          size: 28,
+        ),
+      ),
+      onDismissed: (_) async {
+        await ref.read(holdingsProvider.notifier).removeHolding(holding.id);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${holding.name} deleted successfully'),
+              backgroundColor: AppColors.obsidianSurface,
+            ),
+          );
+        }
+      },
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: GlassBlur(
+          borderRadius: 16,
+          useBlur: false,
+          child: ListTile(
+            title: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  holding.symbol,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
-              ),
-              Text(
-                returns,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                  color: isNegative ? Colors.redAccent : AppColors.neonEmerald,
+                Text(
+                  returns,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: isNegative ? Colors.redAccent : AppColors.neonEmerald,
+                  ),
                 ),
-              ),
-            ],
-          ),
-          subtitle: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                '$qty • $avg',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
+              ],
+            ),
+            subtitle: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '$qty • $avg',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
-              ),
-              Text(
-                current,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
+                Text(
+                  current,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

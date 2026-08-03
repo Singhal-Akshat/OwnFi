@@ -6,6 +6,8 @@ import '../../../../core/providers.dart';
 import '../../../../core/utils/category_utils.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../models/budget_model.dart';
+import '../../models/transaction_model.dart';
+import 'transaction_dialogs.dart';
 
 class InsightsView extends ConsumerStatefulWidget {
   const InsightsView({super.key});
@@ -47,6 +49,198 @@ class _InsightsViewState extends ConsumerState<InsightsView> {
           ),
         ),
       ],
+    );
+  }
+
+  void _showCategoryTransactionsBottomSheet(BuildContext context, String categoryName, List<Transaction> transactions) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) {
+        return GlassBlur(
+          borderRadius: 24,
+          child: Container(
+            color: Colors.black.withOpacity(0.5),
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.75,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Drag Handle
+                const SizedBox(height: 12),
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.white24,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Title Section
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: CategoryUtils.getCategoryColor(categoryName, AppColors.neonTeal).withOpacity(0.1),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          CategoryUtils.getCategoryIcon(categoryName),
+                          color: CategoryUtils.getCategoryColor(categoryName, AppColors.neonTeal),
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              categoryName,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${_months[_selectedMonth.month - 1]} ${_selectedMonth.year} • ${transactions.length} items',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        transactions.fold<double>(0.0, (sum, tx) {
+                          double amount = tx.amount;
+                          if (tx.isSplit) {
+                            final lentAmount = tx.splitDetails.fold<double>(0.0, (s, detail) => s + detail.amount);
+                            amount = (amount - lentAmount).clamp(0.0, double.infinity);
+                          }
+                          return sum + amount;
+                        }).toIndianRupee(),
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Divider(color: AppColors.glassBorder, height: 1),
+
+                // Transactions List
+                Expanded(
+                  child: transactions.isEmpty
+                      ? const Center(
+                          child: Text(
+                            'No transactions found',
+                            style: TextStyle(color: AppColors.textMuted),
+                          ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.all(20),
+                          itemCount: transactions.length,
+                          separatorBuilder: (context, index) => const SizedBox(height: 12),
+                          itemBuilder: (context, index) {
+                            final tx = transactions[index];
+                            double amount = tx.amount;
+                            if (tx.isSplit) {
+                              final lentAmount = tx.splitDetails.fold<double>(0.0, (s, detail) => s + detail.amount);
+                              amount = (amount - lentAmount).clamp(0.0, double.infinity);
+                            }
+                            final formattedAmt = '${tx.transactionType == 'income' ? '+' : '-'}₹${amount.toStringAsFixed(0)}';
+                            final dateStr = '${tx.timestamp.day} ${_months[tx.timestamp.month - 1].substring(0, 3)}';
+
+                            return Material(
+                              color: Colors.transparent,
+                              child: InkWell(
+                                onTap: () {
+                                  Navigator.pop(context); // Close bottom sheet first
+                                  showTransactionDetailDialog(context, tx);
+                                },
+                                borderRadius: BorderRadius.circular(16),
+                                child: GlassBlur(
+                                  borderRadius: 16,
+                                  useBlur: false,
+                                  child: ListTile(
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                                    title: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            tx.description,
+                                            style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.bold,
+                                              color: AppColors.textPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                        if (tx.isSplit) ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.neonTeal.withOpacity(0.15),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: const Text(
+                                              'Split (My share)',
+                                              style: TextStyle(
+                                                color: AppColors.neonTeal,
+                                                fontSize: 9,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                    subtitle: Text(
+                                      '${tx.category} • $dateStr',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                    trailing: Text(
+                                      formattedAmt,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.bold,
+                                        color: tx.transactionType == 'income'
+                                            ? AppColors.neonEmerald
+                                            : Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -315,21 +509,52 @@ class _InsightsViewState extends ConsumerState<InsightsView> {
                     height: 160,
                     child: PieChart(
                       PieChartData(
-                        sections: distribution.entries.map((entry) {
-                          final categoryColor = CategoryUtils.getCategoryColor(entry.key, AppColors.neonTeal);
-                          final pct = totalAmount > 0 ? (entry.value / totalAmount) * 100 : 0.0;
-                          return PieChartSectionData(
-                            color: categoryColor,
-                            value: entry.value,
-                            title: pct > 8 ? '${pct.toStringAsFixed(0)}%' : '',
-                            radius: 36,
-                            titleStyle: const TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.black,
-                            ),
-                          );
-                        }).toList(),
+                        pieTouchData: PieTouchData(
+                          touchCallback: (FlTouchEvent event, pieTouchResponse) {
+                            if (!event.isInterestedForInteractions ||
+                                pieTouchResponse == null ||
+                                pieTouchResponse.touchedSection == null) {
+                              return;
+                            }
+                            if (event is FlTapUpEvent) {
+                              final touchedIndex = pieTouchResponse.touchedSection!.touchedSectionIndex;
+                              if (touchedIndex >= 0) {
+                                final sortedEntries = distribution.entries.toList()
+                                  ..sort((a, b) => b.value.compareTo(a.value));
+                                if (touchedIndex < sortedEntries.length) {
+                                  final categoryName = sortedEntries[touchedIndex].key;
+                                  final txs = ref.read(transactionsProvider).valueOrNull ?? [];
+                                  final filteredTxs = txs.where((tx) =>
+                                      tx.transactionType == _selectedType &&
+                                      tx.timestamp.year == _selectedMonth.year &&
+                                      tx.timestamp.month == _selectedMonth.month &&
+                                      (tx.category == categoryName || (tx.category.isEmpty && categoryName == 'Other'))
+                                  ).toList();
+                                  _showCategoryTransactionsBottomSheet(context, categoryName, filteredTxs);
+                                }
+                              }
+                            }
+                          },
+                        ),
+                        sections: () {
+                          final sortedEntries = distribution.entries.toList()
+                            ..sort((a, b) => b.value.compareTo(a.value));
+                          return sortedEntries.map((entry) {
+                            final categoryColor = CategoryUtils.getCategoryColor(entry.key, AppColors.neonTeal);
+                            final pct = totalAmount > 0 ? (entry.value / totalAmount) * 100 : 0.0;
+                            return PieChartSectionData(
+                              color: categoryColor,
+                              value: entry.value,
+                              title: pct > 8 ? '${pct.toStringAsFixed(0)}%' : '',
+                              radius: 36,
+                              titleStyle: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black,
+                              ),
+                            );
+                          }).toList();
+                        }(),
                         sectionsSpace: 2,
                         centerSpaceRadius: 40,
                       ),
@@ -346,6 +571,13 @@ class _InsightsViewState extends ConsumerState<InsightsView> {
                       ...distribution.keys,
                       ...budgets.map((b) => b.category).where((cat) => cat != 'All'),
                     }.toList();
+
+                    // Sort the categories list in descending order of spending/percentage spend
+                    categoriesWithData.sort((a, b) {
+                      final valA = distribution[a] ?? 0.0;
+                      final valB = distribution[b] ?? 0.0;
+                      return valB.compareTo(valA);
+                    });
 
                     return ListView.separated(
                       shrinkWrap: true,
@@ -372,75 +604,91 @@ class _InsightsViewState extends ConsumerState<InsightsView> {
                             : 0.0;
                         final progressVal = ratio.clamp(0.0, 1.0);
 
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
+                        return InkWell(
+                          onTap: () {
+                            final txs = ref.read(transactionsProvider).valueOrNull ?? [];
+                            final filteredTxs = txs.where((tx) =>
+                                tx.transactionType == _selectedType &&
+                                tx.timestamp.year == _selectedMonth.year &&
+                                tx.timestamp.month == _selectedMonth.month &&
+                                (tx.category == categoryName || (tx.category.isEmpty && categoryName == 'Other'))
+                            ).toList();
+                            _showCategoryTransactionsBottomSheet(context, categoryName, filteredTxs);
+                          },
+                          borderRadius: BorderRadius.circular(12),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Container(
-                                  width: 10,
-                                  height: 10,
-                                  decoration: BoxDecoration(
-                                    color: categoryColor,
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Icon(
-                                  CategoryUtils.getCategoryIcon(categoryName),
-                                  size: 14,
-                                  color: categoryColor.withOpacity(0.8),
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    categoryName,
-                                    style: const TextStyle(fontSize: 13, color: Colors.white),
-                                  ),
-                                ),
-                                Text(
-                                  '${pct.toStringAsFixed(1)}% (${spendingVal.toIndianRupee()})',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color: AppColors.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (catBudget != null && _selectedType == 'expense') ...[
-                              const SizedBox(height: 6),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(4),
-                                      child: LinearProgressIndicator(
-                                        value: progressVal,
-                                        minHeight: 4,
-                                        backgroundColor: AppColors.glassBorder,
-                                        valueColor: AlwaysStoppedAnimation<Color>(
-                                          ratio >= 1.0
-                                              ? Colors.redAccent
-                                              : (ratio >= 0.8 ? Colors.orangeAccent : categoryColor),
-                                        ),
+                                Row(
+                                  children: [
+                                    Container(
+                                      width: 10,
+                                      height: 10,
+                                      decoration: BoxDecoration(
+                                        color: categoryColor,
+                                        shape: BoxShape.circle,
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Text(
-                                    '${(ratio * 100).toStringAsFixed(0)}% of ${catBudget.amountLimit.toIndianRupee()}',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: ratio >= 1.0
-                                          ? Colors.redAccent
-                                          : (ratio >= 0.8 ? Colors.orangeAccent : AppColors.textMuted),
+                                    const SizedBox(width: 10),
+                                    Icon(
+                                      CategoryUtils.getCategoryIcon(categoryName),
+                                      size: 14,
+                                      color: categoryColor.withOpacity(0.8),
                                     ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        categoryName,
+                                        style: const TextStyle(fontSize: 13, color: Colors.white),
+                                      ),
+                                    ),
+                                    Text(
+                                      '${pct.toStringAsFixed(1)}% (${spendingVal.toIndianRupee()})',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (catBudget != null && _selectedType == 'expense') ...[
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(4),
+                                          child: LinearProgressIndicator(
+                                            value: progressVal,
+                                            minHeight: 4,
+                                            backgroundColor: AppColors.glassBorder,
+                                            valueColor: AlwaysStoppedAnimation<Color>(
+                                              ratio >= 1.0
+                                                  ? Colors.redAccent
+                                                  : (ratio >= 0.8 ? Colors.orangeAccent : categoryColor),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Text(
+                                        '${(ratio * 100).toStringAsFixed(0)}% of ${catBudget.amountLimit.toIndianRupee()}',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          color: ratio >= 1.0
+                                              ? Colors.redAccent
+                                              : (ratio >= 0.8 ? Colors.orangeAccent : AppColors.textMuted),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
-                              ),
-                            ],
-                          ],
+                              ],
+                            ),
+                          ),
                         );
                       },
                     );

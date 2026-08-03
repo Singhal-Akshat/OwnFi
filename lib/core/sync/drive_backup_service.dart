@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../database_service.dart';
+import '../utils/encryption_helper.dart';
 import 'google_auth_manager.dart';
 
 class DriveBackupService {
@@ -18,6 +20,9 @@ class DriveBackupService {
   // Startup cloud sync pull check
   Future<bool> syncOnStartup(DatabaseService dbService) async {
     try {
+      final masterPassword = await _storage.read(key: 'sync_master_password') ?? '';
+      if (masterPassword.isEmpty) return false; // Cannot decrypt without master password
+
       final accounts = await _authManager.getLinkedAccounts();
       final primary = accounts.firstWhere(
         (element) => element.isPrimary,
@@ -29,7 +34,7 @@ class DriveBackupService {
 
       final driveApi = drive.DriveApi(client);
       final list = await driveApi.files.list(
-        q: "name = 'money_tracker_backup.isar' and parents in 'appDataFolder'",
+        q: "name = 'money_tracker_backup.isar.enc' and parents in 'appDataFolder'",
         spaces: 'appDataFolder',
         $fields: 'files(id, name, modifiedTime)',
       );
@@ -72,6 +77,11 @@ class DriveBackupService {
   // Backup Isar DB to Google Drive AppData folder
   Future<String?> backupToCloud(DatabaseService dbService) async {
     try {
+      final masterPassword = await _storage.read(key: 'sync_master_password') ?? '';
+      if (masterPassword.isEmpty) {
+        return 'Please configure a Master Password in Settings before backing up to Google Drive.';
+      }
+
       final accounts = await _authManager.getLinkedAccounts();
       final primary = accounts.firstWhere(
         (element) => element.isPrimary,
@@ -96,15 +106,18 @@ class DriveBackupService {
       if (!await isarDbFile.exists()) return 'Local database file not found.';
       final bytes = await isarDbFile.readAsBytes();
 
+      // Encrypt database bytes
+      final encryptedBytes = EncryptionHelper.encryptData(bytes, masterPassword);
+
       // Query for existing backup in AppData
       final list = await driveApi.files.list(
-        q: "name = 'money_tracker_backup.isar' and parents in 'appDataFolder'",
+        q: "name = 'money_tracker_backup.isar.enc' and parents in 'appDataFolder'",
         spaces: 'appDataFolder',
       );
 
-      final media = drive.Media(Stream.value(bytes), bytes.length);
+      final media = drive.Media(Stream.value(encryptedBytes), encryptedBytes.length);
       final driveFile = drive.File()
-        ..name = 'money_tracker_backup.isar'
+        ..name = 'money_tracker_backup.isar.enc'
         ..parents = ['appDataFolder'];
 
       if (list.files != null && list.files!.isNotEmpty) {
@@ -124,6 +137,7 @@ class DriveBackupService {
       final geminiKey = await _storage.read(key: 'ai_gemini_key') ?? '';
       final openaiKey = await _storage.read(key: 'ai_openai_key') ?? '';
       final ollamaHost = await _storage.read(key: 'ai_ollama_host') ?? '';
+      final localDbKey = await _storage.read(key: 'local_db_encryption_key') ?? '';
 
       final prefs = await SharedPreferences.getInstance();
       final categoriesExpense = prefs.getStringList('categories_expense');
@@ -140,6 +154,7 @@ class DriveBackupService {
         'ai_gemini_key': geminiKey,
         'ai_openai_key': openaiKey,
         'ai_ollama_host': ollamaHost,
+        'local_db_encryption_key': localDbKey,
         if (categoriesExpense != null) 'categories_expense': categoriesExpense,
         if (categoriesIncome != null) 'categories_income': categoriesIncome,
         if (categoriesTransfer != null)
@@ -152,14 +167,17 @@ class DriveBackupService {
         if (hasSeenModelOnboarding != null)
           'hasSeenModelOnboarding': hasSeenModelOnboarding,
       };
+      
       final keysBytes = utf8.encode(jsonEncode(keysMap));
-      final keysMedia = drive.Media(Stream.value(keysBytes), keysBytes.length);
+      // Encrypt keys bytes
+      final encryptedKeysBytes = EncryptionHelper.encryptData(Uint8List.fromList(keysBytes), masterPassword);
+      final keysMedia = drive.Media(Stream.value(encryptedKeysBytes), encryptedKeysBytes.length);
       final keysFile = drive.File()
-        ..name = 'money_tracker_keys.json'
+        ..name = 'money_tracker_keys.json.enc'
         ..parents = ['appDataFolder'];
 
       final keysList = await driveApi.files.list(
-        q: "name = 'money_tracker_keys.json' and parents in 'appDataFolder'",
+        q: "name = 'money_tracker_keys.json.enc' and parents in 'appDataFolder'",
         spaces: 'appDataFolder',
       );
       if (keysList.files != null && keysList.files!.isNotEmpty) {
@@ -188,6 +206,11 @@ class DriveBackupService {
   // Restore/Sync Isar DB from Google Drive AppData folder
   Future<String?> restoreFromCloud(DatabaseService dbService) async {
     try {
+      final masterPassword = await _storage.read(key: 'sync_master_password') ?? '';
+      if (masterPassword.isEmpty) {
+        return 'Please configure/enter a Master Password to decrypt and restore Google Drive backup.';
+      }
+
       final accounts = await _authManager.getLinkedAccounts();
       final primary = accounts.firstWhere(
         (element) => element.isPrimary,
@@ -203,13 +226,13 @@ class DriveBackupService {
 
       // Query for backup
       final list = await driveApi.files.list(
-        q: "name = 'money_tracker_backup.isar' and parents in 'appDataFolder'",
+        q: "name = 'money_tracker_backup.isar.enc' and parents in 'appDataFolder'",
         spaces: 'appDataFolder',
         $fields: 'files(id, name, modifiedTime)',
       );
 
       if (list.files == null || list.files!.isEmpty) {
-        return 'No backup file found on Google Drive AppData folder.';
+        return 'No encrypted backup file found on Google Drive AppData folder.';
       }
       final cloudFile = list.files!.first;
       final fileId = cloudFile.id!;
@@ -225,6 +248,9 @@ class DriveBackupService {
       final List<int> dataBytes = [];
       await response.stream.forEach((element) => dataBytes.addAll(element));
 
+      // Decrypt database bytes
+      final decryptedBytes = EncryptionHelper.decryptData(Uint8List.fromList(dataBytes), masterPassword);
+
       // Close database, write files, re-initialize
       await dbService.close();
       final dir = await getApplicationSupportDirectory();
@@ -234,12 +260,12 @@ class DriveBackupService {
             : '${dir.path}/default.isar',
       );
 
-      await isarDbFile.writeAsBytes(dataBytes);
+      await isarDbFile.writeAsBytes(decryptedBytes);
       await dbService.init();
 
       // Restore API keys if available
       final keysList = await driveApi.files.list(
-        q: "name = 'money_tracker_keys.json' and parents in 'appDataFolder'",
+        q: "name = 'money_tracker_keys.json.enc' and parents in 'appDataFolder'",
         spaces: 'appDataFolder',
         $fields: 'files(id, name)',
       );
@@ -256,7 +282,9 @@ class DriveBackupService {
         );
         if (keysData.isNotEmpty) {
           try {
-            final keysMap = jsonDecode(utf8.decode(keysData));
+            // Decrypt keys map
+            final decryptedKeysBytes = EncryptionHelper.decryptData(Uint8List.fromList(keysData), masterPassword);
+            final keysMap = jsonDecode(utf8.decode(decryptedKeysBytes));
             if (keysMap['ai_gemini_key'] != null) {
               await _storage.write(
                 key: 'ai_gemini_key',
@@ -273,6 +301,12 @@ class DriveBackupService {
               await _storage.write(
                 key: 'ai_ollama_host',
                 value: keysMap['ai_ollama_host'],
+              );
+            }
+            if (keysMap['local_db_encryption_key'] != null) {
+              await _storage.write(
+                key: 'local_db_encryption_key',
+                value: keysMap['local_db_encryption_key'],
               );
             }
 
@@ -319,6 +353,10 @@ class DriveBackupService {
                 keysMap['hasSeenModelOnboarding'] as bool,
               );
             }
+            
+            // Re-initialize Isar again if local keys changed (so database loads correct encryption keys)
+            await dbService.close();
+            await dbService.init();
           } catch (e) {
             debugPrint('Failed to decode restored keys: $e');
           }

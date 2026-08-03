@@ -1,8 +1,12 @@
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:isar/isar.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:encrypt/encrypt.dart' as enc;
 import '../features/expenses/models/transaction_model.dart';
 import '../features/expenses/models/budget_model.dart';
 import '../features/expenses/models/alert_model.dart';
@@ -23,6 +27,8 @@ DatabaseService databaseService(DatabaseServiceRef ref) {
 class DatabaseService {
   Isar? _isar;
   VoidCallback? onChanged;
+  static const _storage = FlutterSecureStorage();
+  enc.Key? _localEncryptionKey;
 
   Isar get isar {
     if (_isar == null) {
@@ -33,8 +39,57 @@ class DatabaseService {
     return _isar!;
   }
 
+  Future<void> _initLocalEncryptionKey() async {
+    String? keyHex = await _storage.read(key: 'local_db_encryption_key');
+    if (keyHex == null || keyHex.isEmpty) {
+      final rand = Random.secure();
+      final keyBytes = List.generate(32, (_) => rand.nextInt(256));
+      keyHex = keyBytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+      await _storage.write(key: 'local_db_encryption_key', value: keyHex);
+    }
+    
+    final List<int> keyBytes = [];
+    for (int i = 0; i < keyHex.length; i += 2) {
+      keyBytes.add(int.parse(keyHex.substring(i, i + 2), radix: 16));
+    }
+    _localEncryptionKey = enc.Key(Uint8List.fromList(keyBytes));
+  }
+
+  String _encrypt(String plaintext) {
+    if (plaintext.isEmpty || _localEncryptionKey == null) return plaintext;
+    
+    final rand = Random.secure();
+    final ivBytes = Uint8List.fromList(List.generate(16, (_) => rand.nextInt(256)));
+    final iv = enc.IV(ivBytes);
+    
+    final encrypter = enc.Encrypter(enc.AES(_localEncryptionKey!, mode: enc.AESMode.cbc));
+    final encrypted = encrypter.encrypt(plaintext, iv: iv);
+    
+    return 'enc:${base64.encode(iv.bytes)}:${encrypted.base64}';
+  }
+
+  String _decrypt(String ciphertext) {
+    if (ciphertext.isEmpty || _localEncryptionKey == null) return ciphertext;
+    if (!ciphertext.startsWith('enc:')) return ciphertext; // Legacy plaintext fallback
+    
+    try {
+      final parts = ciphertext.split(':');
+      if (parts.length != 3) return ciphertext;
+      
+      final iv = enc.IV(base64.decode(parts[1]));
+      final encryptedVal = enc.Encrypted.fromBase64(parts[2]);
+      
+      final encrypter = enc.Encrypter(enc.AES(_localEncryptionKey!, mode: enc.AESMode.cbc));
+      return encrypter.decrypt(encryptedVal, iv: iv);
+    } catch (e) {
+      debugPrint('Local decryption failed: $e');
+      return ciphertext; // Safe fallback
+    }
+  }
+
   Future<void> init() async {
     if (_isar != null) return;
+    await _initLocalEncryptionKey();
     final dir = await getApplicationSupportDirectory();
     _isar = await Isar.open(
       [
@@ -193,8 +248,8 @@ class DatabaseService {
         ..bankName = 'HDFC Bank'
         ..accountHolderName = 'Akshat Singhal'
         ..last4 = '9876'
-        ..fullAccountNumber = '50100234567890'
-        ..ifscCode = 'HDFC0000123'
+        ..fullAccountNumber = _encrypt('50100234567890')
+        ..ifscCode = _encrypt('HDFC0000123')
         ..balance = 125430.0
         ..logoAsset = 'HDB.svg'
         ..colorHex = '#003366';
@@ -203,8 +258,8 @@ class DatabaseService {
         ..bankName = 'State Bank of India'
         ..accountHolderName = 'Akshat Singhal'
         ..last4 = '4321'
-        ..fullAccountNumber = '30012345678'
-        ..ifscCode = 'SBIN0000301'
+        ..fullAccountNumber = _encrypt('30012345678')
+        ..ifscCode = _encrypt('SBIN0000301')
         ..balance = 45320.0
         ..logoAsset = 'SBI.svg'
         ..colorHex = '#2196F3';
@@ -244,6 +299,106 @@ class DatabaseService {
         .isDeletedEqualTo(true)
         .sortByDeletedAtDesc()
         .findAll();
+  }
+
+  void _applyLoanTransaction(Loan loan, Transaction transaction) {
+    final amount = transaction.isSplit && transaction.splitDetails.isNotEmpty
+        ? transaction.splitDetails.first.amount
+        : transaction.amount;
+    final type = transaction.transactionType;
+
+    if (type == 'income') {
+      if (loan.isLent) {
+        // We received money on a lent receivable: reduces remaining balance
+        if (amount >= loan.remainingBalance) {
+          final excess = amount - loan.remainingBalance;
+          if (excess > 0) {
+            loan.isLent = false; // Flips to borrowed (debt)
+            loan.remainingBalance = excess;
+            loan.amount = excess;
+            loan.isCompleted = false;
+          } else {
+            loan.remainingBalance = 0.0;
+            loan.isCompleted = true;
+          }
+        } else {
+          loan.remainingBalance -= amount;
+        }
+      } else {
+        // We received money on a borrowed debt: we borrowed more!
+        loan.amount += amount;
+        loan.remainingBalance += amount;
+        loan.isCompleted = false;
+      }
+    } else if (type == 'expense' || type == 'transfer') {
+      if (loan.isLent) {
+        // We spent/transferred money on a lent receivable: we lent more!
+        loan.amount += amount;
+        loan.remainingBalance += amount;
+        loan.isCompleted = false;
+      } else {
+        // We paid/repaid a borrowed debt: reduces remaining balance
+        if (amount >= loan.remainingBalance) {
+          final overpaid = amount - loan.remainingBalance;
+          if (overpaid > 0) {
+            loan.isLent = true; // Flips to receivable (lent)
+            loan.remainingBalance = overpaid;
+            loan.amount = overpaid;
+            loan.isCompleted = false;
+          } else {
+            loan.remainingBalance = 0.0;
+            loan.isCompleted = true;
+          }
+        } else {
+          loan.remainingBalance -= amount;
+        }
+      }
+    }
+  }
+
+  void _revertLoanTransaction(Loan loan, Transaction transaction) {
+    final amount = transaction.isSplit && transaction.splitDetails.isNotEmpty
+        ? transaction.splitDetails.first.amount
+        : transaction.amount;
+    final type = transaction.transactionType;
+
+    if (type == 'income') {
+      if (loan.isLent) {
+        // Reverting repayment of a receivable: add it back
+        loan.remainingBalance += amount;
+        loan.isCompleted = false;
+      } else {
+        // Reverting borrowing more on a debt: subtract it
+        loan.remainingBalance -= amount;
+        loan.amount -= amount;
+        if (loan.remainingBalance < 0) {
+          // It flipped when borrowing!
+          final excess = loan.remainingBalance.abs();
+          loan.isLent = true;
+          loan.remainingBalance = excess;
+          loan.amount = excess;
+        }
+        loan.isCompleted = loan.remainingBalance <= 0;
+      }
+    } else if (type == 'expense' || type == 'transfer') {
+      if (loan.isLent) {
+        // Reverting lending more on a receivable: subtract it
+        loan.remainingBalance -= amount;
+        loan.amount -= amount;
+        if (loan.remainingBalance < 0) {
+          // It flipped when lending!
+          final excess = loan.remainingBalance.abs();
+          loan.isLent = false;
+          loan.remainingBalance = excess;
+          loan.amount = excess;
+        }
+        loan.isCompleted = loan.remainingBalance <= 0;
+      } else {
+        // Reverting repayment of a debt: add it back
+        loan.remainingBalance += amount;
+        loan.isCompleted = false;
+      }
+    }
   }
 
   Future<void> saveTransaction(Transaction transaction) async {
@@ -293,6 +448,38 @@ class DatabaseService {
                   bank.balance -= oldTx.amount;
                 }
                 await isar.bankAccounts.put(bank);
+              }
+            }
+          }
+
+          // Revert old transaction's effect on loan
+          if (oldTx.linkedLoanId != null) {
+            final oldLoan = await isar.loans.get(oldTx.linkedLoanId!);
+            if (oldLoan != null) {
+              if (oldLoan.linkedTransactionId == oldTx.id) {
+                // This transaction created the old loan.
+                if (transaction.linkedLoanId != oldTx.linkedLoanId) {
+                  // It was unlinked, so delete the old loan.
+                  await isar.loans.delete(oldLoan.id);
+                } else {
+                  // It's still linked, so adjust its original amount and remaining balance.
+                  final double oldAmt = oldTx.isSplit && oldTx.splitDetails.isNotEmpty
+                      ? oldTx.splitDetails.first.amount
+                      : oldTx.amount;
+                  final double newAmt = transaction.isSplit && transaction.splitDetails.isNotEmpty
+                      ? transaction.splitDetails.first.amount
+                      : transaction.amount;
+                  final double delta = newAmt - oldAmt;
+                  oldLoan.amount = newAmt;
+                  oldLoan.remainingBalance += delta;
+                  if (oldLoan.remainingBalance < 0) oldLoan.remainingBalance = 0;
+                  oldLoan.isCompleted = oldLoan.remainingBalance == 0;
+                  await isar.loans.put(oldLoan);
+                }
+              } else {
+                // It was a payment transaction. Revert the old payment.
+                _revertLoanTransaction(oldLoan, oldTx);
+                await isar.loans.put(oldLoan);
               }
             }
           }
@@ -348,6 +535,23 @@ class DatabaseService {
           }
         }
       }
+
+      // Adjust/Apply to linked loan
+      if (transaction.linkedLoanId != null && !transaction.isDeleted) {
+        final loan = await isar.loans.get(transaction.linkedLoanId!);
+        if (loan != null) {
+          if (loan.linkedTransactionId == -1) {
+            // It was newly created by this transaction. Assign the bidirectional link!
+            loan.linkedTransactionId = transaction.id;
+            await isar.loans.put(loan);
+          } else if (loan.linkedTransactionId != transaction.id) {
+            // It is an existing loan, and this transaction is a payment towards it.
+            // Apply the new payment transaction!
+            _applyLoanTransaction(loan, transaction);
+            await isar.loans.put(loan);
+          }
+        }
+      }
     });
     onChanged?.call();
   }
@@ -362,16 +566,28 @@ class DatabaseService {
         transaction.deletedAt = DateTime.now();
         deletedTx = transaction;
 
-        // Delete associated loan if linked
+        // Handle linked loan
         if (transaction.linkedLoanId != null) {
-          await isar.loans.delete(transaction.linkedLoanId!);
-          print(
-            'DEBUG: softDeleteTransaction - deleted linked loan ID: ${transaction.linkedLoanId}',
-          );
-          transaction.linkedLoanId = null;
+          final loan = await isar.loans.get(transaction.linkedLoanId!);
+          if (loan != null) {
+            if (loan.linkedTransactionId == id) {
+              // The loan was created by this transaction, so delete it.
+              await isar.loans.delete(loan.id);
+              print(
+                'DEBUG: softDeleteTransaction - deleted linked loan ID: ${transaction.linkedLoanId} (created by transaction)',
+              );
+            } else {
+              // Just a payment transaction. Revert it.
+              _revertLoanTransaction(loan, transaction);
+              await isar.loans.put(loan);
+              print(
+                'DEBUG: softDeleteTransaction - reverted payment from loan ID: ${transaction.linkedLoanId}',
+              );
+            }
+          }
         }
 
-        // Also find and delete any loans where linkedTransactionId == transaction.id
+        // Also find and delete any other loans where linkedTransactionId == transaction.id
         final linkedLoans = await isar.loans
             .filter()
             .linkedTransactionIdEqualTo(id)
@@ -556,6 +772,36 @@ class DatabaseService {
             }
           }
         }
+
+        // Restore linked loan
+        if (transaction.linkedLoanId != null) {
+          var loan = await isar.loans.get(transaction.linkedLoanId!);
+          if (loan == null) {
+            // Recreate the loan since it was deleted when the transaction was deleted!
+            final isSplit = transaction.isSplit && transaction.splitDetails.isNotEmpty;
+            final String contact = isSplit ? (transaction.splitDetails.first.friendName ?? 'Split Friend') : transaction.description;
+            final double amount = isSplit ? transaction.splitDetails.first.amount : transaction.amount;
+            final bool isLent = (transaction.transactionType == 'expense' || transaction.transactionType == 'transfer');
+
+            loan = Loan()
+              ..id = transaction.linkedLoanId! // preserve the old ID so other repayments can link back to it!
+              ..contactName = contact
+              ..isLent = isLent
+              ..amount = amount
+              ..remainingBalance = amount
+              ..startDate = transaction.timestamp
+              ..linkedTransactionId = transaction.id
+              ..isCompleted = false;
+            
+            await isar.loans.put(loan);
+            print('DEBUG: restoreTransaction - recreated deleted loan ID: ${transaction.linkedLoanId} from creator transaction');
+          } else {
+            // It is an existing loan (this transaction was just a payment/repayment), so re-apply the payment
+            _applyLoanTransaction(loan, transaction);
+            await isar.loans.put(loan);
+            print('DEBUG: restoreTransaction - re-applied payment to loan ID: ${transaction.linkedLoanId}');
+          }
+        }
       }
     });
     onChanged?.call();
@@ -566,7 +812,12 @@ class DatabaseService {
       final transaction = await isar.transactions.get(id);
       if (transaction != null) {
         if (transaction.linkedLoanId != null) {
-          await isar.loans.delete(transaction.linkedLoanId!);
+          final loan = await isar.loans.get(transaction.linkedLoanId!);
+          if (loan != null) {
+            if (loan.linkedTransactionId == id) {
+              await isar.loans.delete(loan.id);
+            }
+          }
         }
         final linkedLoans = await isar.loans
             .filter()
@@ -611,16 +862,45 @@ class DatabaseService {
 
   // ----------------- CREDIT CARDS CRUD -----------------
   List<CreditCard> getAllCreditCardsSync() {
-    return isar.creditCards.where().findAllSync();
+    final cards = isar.creditCards.where().findAllSync();
+    for (var card in cards) {
+      card.fullCardNumber = _decrypt(card.fullCardNumber);
+      card.expiryDate = _decrypt(card.expiryDate);
+      card.cvv = _decrypt(card.cvv);
+    }
+    return cards;
   }
 
   Future<List<CreditCard>> getAllCreditCards() async {
-    return isar.creditCards.where().findAll();
+    final cards = await isar.creditCards.where().findAll();
+    for (var card in cards) {
+      card.fullCardNumber = _decrypt(card.fullCardNumber);
+      card.expiryDate = _decrypt(card.expiryDate);
+      card.cvv = _decrypt(card.cvv);
+    }
+    return cards;
   }
 
   Future<void> saveCreditCard(CreditCard card) async {
     await isar.writeTxn(() async {
-      await isar.creditCards.put(card);
+      final encryptedCard = CreditCard()
+        ..id = card.id
+        ..cardName = card.cardName
+        ..last4 = card.last4
+        ..creditLimit = card.creditLimit
+        ..statementDay = card.statementDay
+        ..dueDay = card.dueDay
+        ..balance = card.balance
+        ..fullCardNumber = _encrypt(card.fullCardNumber)
+        ..expiryDate = _encrypt(card.expiryDate)
+        ..cvv = _encrypt(card.cvv)
+        ..brand = card.brand
+        ..imageUrl = card.imageUrl
+        ..currentSpendings = card.currentSpendings
+        ..statementAmount = card.statementAmount
+        ..activeEmis = card.activeEmis;
+        
+      await isar.creditCards.put(encryptedCard);
     });
     onChanged?.call();
   }
@@ -680,6 +960,13 @@ class DatabaseService {
     onChanged?.call();
   }
 
+  Future<void> deleteHolding(int id) async {
+    await isar.writeTxn(() async {
+      await isar.holdings.delete(id);
+    });
+    onChanged?.call();
+  }
+
   Future<void> clearHoldings() async {
     await isar.writeTxn(() async {
       await isar.holdings.clear();
@@ -689,16 +976,37 @@ class DatabaseService {
 
   // ----------------- BANK ACCOUNTS CRUD -----------------
   List<BankAccount> getAllBankAccountsSync() {
-    return isar.bankAccounts.where().findAllSync();
+    final accounts = isar.bankAccounts.where().findAllSync();
+    for (var acc in accounts) {
+      acc.fullAccountNumber = _decrypt(acc.fullAccountNumber);
+      acc.ifscCode = _decrypt(acc.ifscCode);
+    }
+    return accounts;
   }
 
   Future<List<BankAccount>> getAllBankAccounts() async {
-    return isar.bankAccounts.where().findAll();
+    final accounts = await isar.bankAccounts.where().findAll();
+    for (var acc in accounts) {
+      acc.fullAccountNumber = _decrypt(acc.fullAccountNumber);
+      acc.ifscCode = _decrypt(acc.ifscCode);
+    }
+    return accounts;
   }
 
   Future<void> saveBankAccount(BankAccount account) async {
     await isar.writeTxn(() async {
-      await isar.bankAccounts.put(account);
+      final encryptedAccount = BankAccount()
+        ..id = account.id
+        ..bankName = account.bankName
+        ..accountHolderName = account.accountHolderName
+        ..last4 = account.last4
+        ..fullAccountNumber = _encrypt(account.fullAccountNumber)
+        ..ifscCode = _encrypt(account.ifscCode)
+        ..balance = account.balance
+        ..logoAsset = account.logoAsset
+        ..colorHex = account.colorHex;
+
+      await isar.bankAccounts.put(encryptedAccount);
     });
     onChanged?.call();
   }

@@ -11,6 +11,7 @@ import 'core/sync/backup_orchestrator.dart';
 import 'core/sync_service.dart';
 import 'app.dart';
 import 'core/utils/category_utils.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 @pragma('vm:entry-point')
 void callbackDispatcher() {
@@ -25,7 +26,14 @@ void callbackDispatcher() {
       final orchestrator = BackupOrchestrator();
 
       await orchestrator.backupToConfiguredBackends(dbService, driveBackup, webdavSync);
-      await gmailSync.syncTransactionsFromGmail(dbService);
+
+      const storage = FlutterSecureStorage();
+      final review = await storage.read(key: 'settings_interactive_review') ?? 'false';
+      if (review != 'true') {
+        await gmailSync.syncTransactionsFromGmail(dbService);
+      } else {
+        debugPrint('Workmanager task: Interactive sync review is enabled. Bypassing automatic email transaction import.');
+      }
     } catch (e, stackTrace) {
       debugPrint('Workmanager task execution failed: $e\n$stackTrace');
     }

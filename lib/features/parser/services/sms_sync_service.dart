@@ -83,25 +83,12 @@ class SmsSyncService {
       }
     }
 
-    // 3. Query all inbox messages
-    List<SmsMessage> messages = [];
-    try {
-      messages = await _query.querySms(
-        kinds: [SmsQueryKind.inbox],
-      );
-    } catch (e) {
-      // On Windows/non-Android, querying SMS will fail/throw
-      throw Exception('SMS reading is only supported on Android: $e');
-    }
-
-    // 4. Filter messages that are newer than lastSyncTime or within custom range
-    final newMessages = messages.where((msg) {
-      if (msg.date == null || msg.body == null) return false;
-      if (customStart != null && customEnd != null) {
-        return msg.date!.isAfter(customStart!) && msg.date!.isBefore(customEnd!.add(const Duration(days: 1)));
-      }
-      return msg.date!.isAfter(lastSyncTime!);
-    }).toList();
+    // 3. Query inbox messages within range using paginated fetch helper
+    final thresholdDate = customStart ?? lastSyncTime!;
+    final newMessages = await _fetchMessagesInRange(
+      thresholdDate: thresholdDate,
+      endDate: customEnd,
+    );
 
     if (newMessages.isEmpty) {
       return 0;
@@ -120,6 +107,9 @@ class SmsSyncService {
       throw Exception('Gemini API Key missing! Please configure it in AI Advisor settings before performing a bulk sync.');
     }
 
+    final allowDuplicatesStr = await _storage.read(key: 'settings_sms_sync_allow_duplicates') ?? 'false';
+    final bool allowDuplicates = allowDuplicatesStr == 'true';
+
     final prefs = await SharedPreferences.getInstance();
     final skippedList = prefs.getStringList('skipped_sms_messages') ?? [];
 
@@ -128,6 +118,15 @@ class SmsSyncService {
     for (final msg in newMessages) {
       if (msg.body == null) continue;
       if (skippedList.contains(msg.body)) continue;
+
+      // Skip parsing if this raw message is already recorded in the database
+      final isAlreadyRecorded = await isar.transactions
+          .filter()
+          .rawMessageEqualTo(msg.body)
+          .isDeletedEqualTo(false)
+          .findFirst() != null;
+      if (isAlreadyRecorded) continue;
+
       final parsed = await _parser.parseAsync(
         msg.body!,
         isBulk: true,
@@ -147,38 +146,34 @@ class SmsSyncService {
         final parsed = entry.value;
 
         // Idempotency check: verify this transaction doesn't already exist
-        final existing = await isar.transactions
-            .filter()
-            .amountEqualTo(parsed.amount)
-            .descriptionEqualTo(parsed.description)
-            .timestampEqualTo(txDate)
-            .findFirst();
-
-        bool isDuplicate = existing != null;
-        if (!isDuplicate) {
-          final bodyLower = (msg.body ?? '').toLowerCase();
-          final isCardPayment = bodyLower.contains('cred') ||
-              bodyLower.contains('towards') ||
-              bodyLower.contains('card payment') ||
-              bodyLower.contains('credit card');
-          if (isCardPayment) {
-            final startTime = txDate.subtract(const Duration(minutes: 15));
-            final endTime = txDate.add(const Duration(minutes: 15));
-            final similarTxs = await isar.transactions
-                .filter()
-                .timestampBetween(startTime, endTime)
-                .isDeletedEqualTo(false)
-                .findAll();
-            for (final tx in similarTxs) {
-              final diff = (tx.amount - parsed.amount).abs();
-              if (diff <= 150.0 && (diff / tx.amount) < 0.02) {
-                if (tx.transactionType == 'transfer' || tx.category == 'Credit card payment' || tx.category == 'Bills') {
-                  isDuplicate = true;
-                  break;
-                }
+        bool isDuplicate = false;
+        if (!allowDuplicates) {
+          final startTime = txDate.subtract(const Duration(minutes: 15));
+          final endTime = txDate.add(const Duration(minutes: 15));
+          final similarTxs = await isar.transactions
+              .filter()
+              .timestampBetween(startTime, endTime)
+              .isDeletedEqualTo(false)
+              .findAll();
+          for (final tx in similarTxs) {
+            final diff = (tx.amount - parsed.amount).abs();
+            if (diff < 0.01) {
+              final typeA = tx.transactionType == 'transfer' ? 'expense' : tx.transactionType;
+              final typeB = parsed.transactionType == 'transfer' ? 'expense' : parsed.transactionType;
+              if (typeA == typeB) {
+                isDuplicate = true;
+                break;
               }
             }
           }
+        } else {
+          final existing = await isar.transactions
+              .filter()
+              .amountEqualTo(parsed.amount)
+              .descriptionEqualTo(parsed.description)
+              .timestampEqualTo(txDate)
+              .findFirst();
+          isDuplicate = existing != null;
         }
 
         if (isDuplicate) continue; // Duplicate
@@ -317,22 +312,21 @@ class SmsSyncService {
       }
     }
 
-    List<SmsMessage> messages = [];
-    try {
-      messages = await _query.querySms(kinds: [SmsQueryKind.inbox]);
-      await _parser.logDebug('Total SMS retrieved from Android Inbox: ${messages.length}');
-    } catch (e) {
-      await _parser.logDebug('Failed to query SMS Inbox: $e');
-      throw Exception('SMS reading is only supported on Android: $e');
+    // Determine target boundaries and query messages using paginated helper
+    final DateTime thresholdDate;
+    final DateTime? endDate;
+    if (customStart != null && customEnd != null) {
+      thresholdDate = customStart;
+      endDate = customEnd;
+    } else {
+      thresholdDate = lastSyncTime!;
+      endDate = null;
     }
 
-    final newMessages = messages.where((msg) {
-      if (msg.date == null || msg.body == null) return false;
-      if (since == null && customStart != null && customEnd != null) {
-        return msg.date!.isAfter(customStart!) && msg.date!.isBefore(customEnd!.add(const Duration(days: 1)));
-      }
-      return msg.date!.isAfter(lastSyncTime!);
-    }).toList();
+    final newMessages = await _fetchMessagesInRange(
+      thresholdDate: thresholdDate,
+      endDate: endDate,
+    );
 
     // Sort ascending by date (oldest first)
     newMessages.sort((a, b) => (a.date ?? DateTime.now()).compareTo(b.date ?? DateTime.now()));
@@ -356,33 +350,42 @@ class SmsSyncService {
           .findFirst() != null;
 
       if (!isAlreadyRecorded) {
-        final bodyLower = (msg.body ?? '').toLowerCase();
-        final isCardPayment = bodyLower.contains('cred') ||
-            bodyLower.contains('towards') ||
-            bodyLower.contains('card payment') ||
-            bodyLower.contains('credit card');
-        if (isCardPayment) {
+        final parsedRegex = _parser.parseRegexOnly(msg.body!);
+        double? amt;
+        String? parsedType;
+        if (parsedRegex != null && parsedRegex.amount > 0) {
+          amt = parsedRegex.amount;
+          parsedType = parsedRegex.transactionType;
+        } else {
           final amountReg = RegExp(r'(?:rs\.?|inr|₹)\s*([0-9,]+(?:\.[0-9]{2})?)', caseSensitive: false);
           final amtMatch = amountReg.firstMatch(msg.body!);
           if (amtMatch != null) {
-            final amt = double.tryParse(amtMatch.group(1)!.replaceAll(',', '')) ?? 0.0;
+            amt = double.tryParse(amtMatch.group(1)!.replaceAll(',', '')) ?? 0.0;
             if (amt > 0) {
-              final txDate = msg.date ?? DateTime.now();
-              final startTime = txDate.subtract(const Duration(minutes: 15));
-              final endTime = txDate.add(const Duration(minutes: 15));
-              final similarTxs = await isar.transactions
-                  .filter()
-                  .timestampBetween(startTime, endTime)
-                  .isDeletedEqualTo(false)
-                  .findAll();
-              for (final tx in similarTxs) {
-                final diff = (tx.amount - amt).abs();
-                if (diff <= 150.0 && (diff / tx.amount) < 0.02) {
-                  if (tx.transactionType == 'transfer' || tx.category == 'Credit card payment' || tx.category == 'Bills') {
-                    isAlreadyRecorded = true;
-                    break;
-                  }
-                }
+              final bodyLower = msg.body!.toLowerCase();
+              final isIncome = bodyLower.contains('credited') || bodyLower.contains('received') || bodyLower.contains('deposited') || bodyLower.contains('added') || bodyLower.contains('refunded');
+              parsedType = isIncome ? 'income' : 'expense';
+            }
+          }
+        }
+
+        if (amt != null && amt > 0 && parsedType != null) {
+          final txDate = msg.date ?? DateTime.now();
+          final startTime = txDate.subtract(const Duration(minutes: 15));
+          final endTime = txDate.add(const Duration(minutes: 15));
+          final similarTxs = await isar.transactions
+              .filter()
+              .timestampBetween(startTime, endTime)
+              .isDeletedEqualTo(false)
+              .findAll();
+          for (final tx in similarTxs) {
+            final diff = (tx.amount - amt).abs();
+            if (diff < 0.01) {
+              final typeA = tx.transactionType == 'transfer' ? 'expense' : tx.transactionType;
+              final typeB = parsedType == 'transfer' ? 'expense' : parsedType;
+              if (typeA == typeB) {
+                isAlreadyRecorded = true;
+                break;
               }
             }
           }
@@ -422,6 +425,59 @@ class SmsSyncService {
         'isAlreadyRecorded': isAlreadyRecorded,
         'isSkipped': isSkipped,
       });
+    }
+
+    return results;
+  }
+
+  // Paginated query helper to fetch SMS messages within date range
+  Future<List<SmsMessage>> _fetchMessagesInRange({
+    required DateTime thresholdDate,
+    DateTime? endDate,
+  }) async {
+    List<SmsMessage> results = [];
+    int start = 0;
+    const int pageSize = 500;
+    bool hasMore = true;
+
+    try {
+      while (hasMore) {
+        final chunk = await _query.querySms(
+          kinds: [SmsQueryKind.inbox],
+          sort: true,
+          start: start,
+          count: pageSize,
+        );
+
+        if (chunk.isEmpty) {
+          break;
+        }
+
+        for (final msg in chunk) {
+          final date = msg.date;
+          if (date == null || msg.body == null) continue;
+
+          // Stop querying once messages are older than start threshold
+          if (date.isBefore(thresholdDate)) {
+            hasMore = false;
+            break;
+          }
+
+          // Filter out messages after the end date (if specified)
+          if (endDate != null && date.isAfter(endDate.add(const Duration(days: 1)))) {
+            continue;
+          }
+
+          results.add(msg);
+        }
+
+        if (chunk.length < pageSize) {
+          break;
+        }
+        start += pageSize;
+      }
+    } catch (e) {
+      throw Exception('SMS reading is only supported on Android: $e');
     }
 
     return results;

@@ -690,8 +690,10 @@ class TransactionFormFields extends ConsumerWidget {
               ],
             ],
 
-            // Repayment fields for Expense or Transfer
-            if (controller.selectedType == 'expense' || controller.selectedType == 'transfer') ...[
+            // Repayment fields for Expense, Transfer, or Income (if not payback)
+            if (controller.selectedType == 'expense' ||
+                controller.selectedType == 'transfer' ||
+                (controller.selectedType == 'income' && !controller.isPayback)) ...[
               if (activeLoans.isNotEmpty) ...[
                 DropdownButtonFormField<int?>(
                   value: controller.selectedDebtId,
@@ -1166,70 +1168,22 @@ Future<void> showTransactionEntryDialog(
                               }
 
                               // Handle Loan updates
-                              if (controller.selectedType == 'income' && controller.isPayback) {
-                                final contact = controller.paybackContactController.text.trim();
-                                if (contact.isNotEmpty) {
-                                  final allLoans = ref.read(loansProvider).valueOrNull ?? [];
-                                  if (controller.selectedDebtId != null) {
-                                    try {
-                                      final target = allLoans.firstWhere((l) => l.id == controller.selectedDebtId);
-                                      if (target.isLent) {
-                                        // It was a receivable, borrowing money reduces the receivable
-                                        if (amount >= target.remainingBalance) {
-                                          final excess = amount - target.remainingBalance;
-                                          if (excess > 0) {
-                                            target.isLent = false; // Flips to borrowed (debt)
-                                            target.remainingBalance = excess;
-                                            target.amount = excess;
-                                            target.isCompleted = false;
-                                          } else {
-                                            // Fully paid
-                                            target.remainingBalance = 0.0;
-                                            target.isCompleted = true;
-                                          }
-                                        } else {
-                                          target.remainingBalance -= amount;
+                              if (controller.selectedType == 'income') {
+                                if (controller.isPayback) {
+                                  final contact = controller.paybackContactController.text.trim();
+                                  if (contact.isNotEmpty) {
+                                    final allLoans = ref.read(loansProvider).valueOrNull ?? [];
+                                    if (controller.selectedDebtId != null) {
+                                      tx.linkedLoanId = controller.selectedDebtId;
+                                      // Update payback date if changed
+                                      try {
+                                        final target = allLoans.firstWhere((l) => l.id == controller.selectedDebtId);
+                                        if (target.paybackDate != controller.paybackDate) {
+                                          target.paybackDate = controller.paybackDate;
+                                          await ref.read(loansProvider.notifier).addLoan(target);
                                         }
-                                      } else {
-                                        // Already borrowed (debt), borrowing more increases the debt
-                                        target.amount += amount;
-                                        target.remainingBalance += amount;
-                                        target.isCompleted = false;
-                                      }
-                                      target.paybackDate = controller.paybackDate;
-                                      final savedId = await ref.read(loansProvider.notifier).addLoan(target);
-                                      tx.linkedLoanId = savedId;
-                                    } catch (_) {}
-                                  } else {
-                                    try {
-                                      // Search active loan with this name case-insensitively to combine
-                                      final existing = allLoans.firstWhere(
-                                        (l) => !l.isCompleted && l.contactName.trim().toLowerCase() == contact.toLowerCase(),
-                                      );
-                                      if (existing.isLent) {
-                                        if (amount >= existing.remainingBalance) {
-                                          final excess = amount - existing.remainingBalance;
-                                          if (excess > 0) {
-                                            existing.isLent = false;
-                                            existing.remainingBalance = excess;
-                                            existing.amount = excess;
-                                            existing.isCompleted = false;
-                                          } else {
-                                            existing.remainingBalance = 0.0;
-                                            existing.isCompleted = true;
-                                          }
-                                        } else {
-                                          existing.remainingBalance -= amount;
-                                        }
-                                      } else {
-                                        existing.amount += amount;
-                                        existing.remainingBalance += amount;
-                                        existing.isCompleted = false;
-                                      }
-                                      existing.paybackDate = controller.paybackDate;
-                                      final savedId = await ref.read(loansProvider.notifier).addLoan(existing);
-                                      tx.linkedLoanId = savedId;
-                                    } catch (_) {
+                                      } catch (_) {}
+                                    } else {
                                       final loan = Loan()
                                         ..contactName = contact
                                         ..isLent = false
@@ -1240,11 +1194,14 @@ Future<void> showTransactionEntryDialog(
                                         ..interestRate = 0.0
                                         ..compoundInterval = 'none'
                                         ..emiAmount = 0.0
-                                        ..isCompleted = false;
+                                        ..isCompleted = false
+                                        ..linkedTransactionId = -1; // Sentinel
                                       final savedId = await ref.read(loansProvider.notifier).addLoan(loan);
                                       tx.linkedLoanId = savedId;
                                     }
                                   }
+                                } else {
+                                  tx.linkedLoanId = controller.selectedDebtId;
                                 }
                               }
 
@@ -1262,113 +1219,28 @@ Future<void> showTransactionEntryDialog(
                                       ..description = desc
                                   ];
 
-                                  final allLoans = ref.read(loansProvider).valueOrNull ?? [];
                                   if (controller.selectedSplitLoanId != null) {
-                                    try {
-                                      final target = allLoans.firstWhere((l) => l.id == controller.selectedSplitLoanId);
-                                      if (!target.isLent) {
-                                        // We owed them, lending money reduces our debt
-                                        if (splitAmount >= target.remainingBalance) {
-                                          final excess = splitAmount - target.remainingBalance;
-                                          if (excess > 0) {
-                                            target.isLent = true; // Flips to receivable (lent)
-                                            target.remainingBalance = excess;
-                                            target.amount = excess;
-                                            target.isCompleted = false;
-                                          } else {
-                                            // Fully paid
-                                            target.remainingBalance = 0.0;
-                                            target.isCompleted = true;
-                                          }
-                                        } else {
-                                          target.remainingBalance -= splitAmount;
-                                        }
-                                      } else {
-                                        // Already lent, lending more increases receivable
-                                        target.amount += splitAmount;
-                                        target.remainingBalance += splitAmount;
-                                        target.isCompleted = false;
-                                      }
-                                      final savedId = await ref.read(loansProvider.notifier).addLoan(target);
-                                      tx.linkedLoanId = savedId;
-                                    } catch (_) {}
+                                    tx.linkedLoanId = controller.selectedSplitLoanId;
                                   } else if (friend.isNotEmpty) {
-                                    try {
-                                      final existing = allLoans.firstWhere(
-                                        (l) => !l.isCompleted && l.contactName.trim().toLowerCase() == friend.toLowerCase(),
-                                      );
-                                      if (!existing.isLent) {
-                                        if (splitAmount >= existing.remainingBalance) {
-                                          final excess = splitAmount - existing.remainingBalance;
-                                          if (excess > 0) {
-                                            existing.isLent = true;
-                                            existing.remainingBalance = excess;
-                                            existing.amount = excess;
-                                            existing.isCompleted = false;
-                                          } else {
-                                            existing.remainingBalance = 0.0;
-                                            existing.isCompleted = true;
-                                          }
-                                        } else {
-                                          existing.remainingBalance -= splitAmount;
-                                        }
-                                      } else {
-                                        existing.amount += splitAmount;
-                                        existing.remainingBalance += splitAmount;
-                                        existing.isCompleted = false;
-                                      }
-                                      final savedId = await ref.read(loansProvider.notifier).addLoan(existing);
-                                      tx.linkedLoanId = savedId;
-                                    } catch (_) {
-                                      final loan = Loan()
-                                        ..contactName = friend
-                                        ..isLent = true
-                                        ..amount = splitAmount
-                                        ..remainingBalance = splitAmount
-                                        ..startDate = selectedDateTime
-                                        ..interestRate = 0.0
-                                        ..compoundInterval = 'none'
-                                        ..emiAmount = 0.0
-                                        ..isCompleted = false;
-                                      final savedId = await ref.read(loansProvider.notifier).addLoan(loan);
-                                      tx.linkedLoanId = savedId;
-                                    }
+                                    final loan = Loan()
+                                      ..contactName = friend
+                                      ..isLent = true
+                                      ..amount = splitAmount
+                                      ..remainingBalance = splitAmount
+                                      ..startDate = selectedDateTime
+                                      ..interestRate = 0.0
+                                      ..compoundInterval = 'none'
+                                      ..emiAmount = 0.0
+                                      ..isCompleted = false
+                                      ..linkedTransactionId = -1; // Sentinel
+                                    final savedId = await ref.read(loansProvider.notifier).addLoan(loan);
+                                    tx.linkedLoanId = savedId;
                                   }
                                 }
                               }
 
                               // Handle Loan updates
-                              if ((controller.selectedType == 'expense' || controller.selectedType == 'transfer') && controller.selectedDebtId != null && !controller.isSplit) {
-                                final allLoans = ref.read(loansProvider).valueOrNull ?? [];
-                                try {
-                                  final target = allLoans.firstWhere((l) => l.id == controller.selectedDebtId);
-                                  if (target.isLent) {
-                                    // Lending more money: increases receivable balance
-                                    target.amount += amount;
-                                    target.remainingBalance += amount;
-                                    target.isCompleted = false;
-                                  } else {
-                                    // Repaying a borrowed debt: decreases debt balance
-                                    if (amount >= target.remainingBalance) {
-                                      final overpaid = amount - target.remainingBalance;
-                                      if (overpaid > 0) {
-                                        // Flip to Lent loan (receivable)
-                                        target.isLent = true;
-                                        target.remainingBalance = overpaid;
-                                        target.amount = overpaid;
-                                        target.isCompleted = false;
-                                      } else {
-                                        // Fully paid
-                                        target.remainingBalance = 0.0;
-                                        target.isCompleted = true;
-                                      }
-                                    } else {
-                                      // Partially paid
-                                      target.remainingBalance -= amount;
-                                    }
-                                  }
-                                  await ref.read(loansProvider.notifier).addLoan(target);
-                                } catch (_) {}
+                              if ((controller.selectedType == 'expense' || controller.selectedType == 'transfer') && !controller.isSplit) {
                                 tx.linkedLoanId = controller.selectedDebtId;
                               }
 
@@ -1438,14 +1310,16 @@ void showTransactionDetailDialog(BuildContext context, Transaction tx) {
 
           return Dialog(
             backgroundColor: Colors.transparent,
-            child: GlassBlur(
-              borderRadius: 24,
-              child: Padding(
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+            insetPadding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 24.0),
+            child: SingleChildScrollView(
+              child: GlassBlur(
+                borderRadius: 24,
+                child: Padding(
+                  padding: const EdgeInsets.all(24.0),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                     // Header Category Details
                     Row(
                       children: [
@@ -1708,7 +1582,8 @@ void showTransactionDetailDialog(BuildContext context, Transaction tx) {
                 ),
               ),
             ),
-          );
+          ),
+        );
         },
       );
     },

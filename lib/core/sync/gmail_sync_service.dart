@@ -125,8 +125,44 @@ class GmailSyncService {
           if (bodyText.isNotEmpty) {
             final tx = _parseTransactionFromText(bodyText, msg.internalDate);
             if (tx != null) {
-              await dbService.saveTransaction(tx);
-              parsedTxs.add(tx);
+              final allowDuplicatesStr = await _storage.read(key: 'settings_sms_sync_allow_duplicates') ?? 'false';
+              final bool allowDuplicates = allowDuplicatesStr == 'true';
+              bool isDuplicate = false;
+              if (!allowDuplicates) {
+                final isar = dbService.isar;
+                final existingExact = await isar.transactions
+                    .filter()
+                    .rawMessageEqualTo(bodyText)
+                    .isDeletedEqualTo(false)
+                    .findFirst();
+                if (existingExact != null) {
+                  isDuplicate = true;
+                } else {
+                  final txDate = tx.timestamp;
+                  final startTime = txDate.subtract(const Duration(minutes: 15));
+                  final endTime = txDate.add(const Duration(minutes: 15));
+                  final similarTxs = await isar.transactions
+                      .filter()
+                      .timestampBetween(startTime, endTime)
+                      .isDeletedEqualTo(false)
+                      .findAll();
+                  for (final stx in similarTxs) {
+                    final diff = (stx.amount - tx.amount).abs();
+                    if (diff < 0.01) {
+                      final typeA = stx.transactionType == 'transfer' ? 'expense' : stx.transactionType;
+                      final typeB = tx.transactionType == 'transfer' ? 'expense' : tx.transactionType;
+                      if (typeA == typeB) {
+                        isDuplicate = true;
+                        break;
+                      }
+                    }
+                  }
+                }
+              }
+              if (!isDuplicate) {
+                await dbService.saveTransaction(tx);
+                parsedTxs.add(tx);
+              }
             }
           }
         }
@@ -297,7 +333,7 @@ class GmailSyncService {
 
         String query;
         final bool useCustomRange =
-            since == null && customStartStr != null && customEndStr != null;
+            customStartStr != null && customEndStr != null;
         if (useCustomRange) {
           final start = DateTime.parse(customStartStr);
           final end = DateTime.parse(customEndStr);
@@ -372,7 +408,7 @@ class GmailSyncService {
             continue;
           }
 
-          if (since == null && customStartStr != null && customEndStr != null) {
+          if (customStartStr != null && customEndStr != null) {
             final start = DateTime.parse(customStartStr);
             final end = DateTime.parse(customEndStr);
             final localStart = DateTime(
@@ -427,32 +463,25 @@ class GmailSyncService {
               null;
 
           if (!isAlreadyRecorded) {
-            final bodyLower = bodyText.toLowerCase();
-            final isCardPayment = bodyLower.contains('cred') ||
-                bodyLower.contains('towards') ||
-                bodyLower.contains('card payment') ||
-                bodyLower.contains('credit card');
-            if (isCardPayment) {
-              final amountReg = RegExp(r'(?:rs\.?|inr|₹)\s*([0-9,]+(?:\.[0-9]{2})?)', caseSensitive: false);
-              final amtMatch = amountReg.firstMatch(bodyText);
-              if (amtMatch != null) {
-                final amt = double.tryParse(amtMatch.group(1)!.replaceAll(',', '')) ?? 0.0;
-                if (amt > 0) {
-                  final startTime = date.subtract(const Duration(minutes: 15));
-                  final endTime = date.add(const Duration(minutes: 15));
-                  final similarTxs = await isar.transactions
-                      .filter()
-                      .timestampBetween(startTime, endTime)
-                      .isDeletedEqualTo(false)
-                      .findAll();
-                  for (final tx in similarTxs) {
-                    final diff = (tx.amount - amt).abs();
-                    if (diff <= 150.0 && (diff / tx.amount) < 0.02) {
-                      if (tx.transactionType == 'transfer' || tx.category == 'Credit card payment' || tx.category == 'Bills') {
-                        isAlreadyRecorded = true;
-                        break;
-                      }
-                    }
+            final parsedTx = _parseTransactionFromText(bodyText, msg.internalDate);
+            if (parsedTx != null) {
+              final amt = parsedTx.amount;
+              final txDate = parsedTx.timestamp;
+              final startTime = txDate.subtract(const Duration(minutes: 15));
+              final endTime = txDate.add(const Duration(minutes: 15));
+              final similarTxs = await isar.transactions
+                  .filter()
+                  .timestampBetween(startTime, endTime)
+                  .isDeletedEqualTo(false)
+                  .findAll();
+              for (final tx in similarTxs) {
+                final diff = (tx.amount - amt).abs();
+                if (diff < 0.01) {
+                  final typeA = tx.transactionType == 'transfer' ? 'expense' : tx.transactionType;
+                  final typeB = parsedTx.transactionType == 'transfer' ? 'expense' : parsedTx.transactionType;
+                  if (typeA == typeB) {
+                    isAlreadyRecorded = true;
+                    break;
                   }
                 }
               }
