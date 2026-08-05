@@ -6,7 +6,6 @@ import 'package:my_personal_tracker/core/theme.dart';
 import 'package:my_personal_tracker/core/database_service.dart';
 import 'package:my_personal_tracker/core/providers.dart';
 import 'package:my_personal_tracker/core/sync/google_auth_manager.dart';
-import 'package:my_personal_tracker/core/sync/drive_backup_service.dart';
 
 class GoogleAccountsDialog extends ConsumerStatefulWidget {
   const GoogleAccountsDialog({super.key});
@@ -154,8 +153,6 @@ class _GoogleAccountsDialogState extends ConsumerState<GoogleAccountsDialog> {
                                 color: AppColors.neonTeal,
                               ),
                               onPressed: () async {
-                                final hasPwd = await _ensureMasterPassword(context);
-                                if (!hasPwd) return;
                                 final error = await ref
                                     .read(driveBackupServiceProvider)
                                     .backupToCloud(
@@ -183,8 +180,6 @@ class _GoogleAccountsDialogState extends ConsumerState<GoogleAccountsDialog> {
                                 color: AppColors.neonTeal,
                               ),
                               onPressed: () async {
-                                final hasPwd = await _ensureMasterPassword(context);
-                                if (!hasPwd) return;
                                 if (mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(
@@ -240,8 +235,6 @@ class _GoogleAccountsDialogState extends ConsumerState<GoogleAccountsDialog> {
                                 color: AppColors.neonPurple,
                               ),
                               onPressed: () async {
-                                final hasPwd = await _ensureMasterPassword(context);
-                                if (!hasPwd) return;
                                 final error = await ref
                                     .read(driveBackupServiceProvider)
                                     .restoreFromCloud(
@@ -419,66 +412,5 @@ class _GoogleAccountsDialogState extends ConsumerState<GoogleAccountsDialog> {
         ),
       ),
     );
-  }
-
-  Future<bool> _ensureMasterPassword(BuildContext context) async {
-    const storage = FlutterSecureStorage();
-    final pwd = await storage.read(key: 'sync_master_password');
-    if (pwd != null && pwd.trim().isNotEmpty) {
-      return true;
-    }
-
-    final TextEditingController pwdController = TextEditingController();
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppColors.obsidianSurface,
-        title: const Text('Set Master Password', style: TextStyle(color: Colors.white)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Your cloud backup will be encrypted locally using AES-256 before upload. '
-              'Please choose a Master Password. Write it down; you will need it to decrypt and restore your data on a new device.',
-              style: TextStyle(color: Colors.white70, fontSize: 13),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: pwdController,
-              obscureText: true,
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(
-                labelText: 'Master Password',
-                labelStyle: TextStyle(color: AppColors.textSecondary),
-                enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: AppColors.glassBorder)),
-                focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: AppColors.neonTeal)),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.neonTeal, foregroundColor: Colors.black),
-            onPressed: () {
-              final val = pwdController.text.trim();
-              if (val.isEmpty) return;
-              Navigator.pop(context, true);
-            },
-            child: const Text('Set Password'),
-          ),
-        ],
-      ),
-    );
-
-    if (result == true && pwdController.text.trim().isNotEmpty) {
-      await storage.write(key: 'sync_master_password', value: pwdController.text.trim());
-      return true;
-    }
-    return false;
   }
 }

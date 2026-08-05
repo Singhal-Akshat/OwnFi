@@ -86,7 +86,12 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
       // Merge duplicate transactions across SMS and Email
       itemsForReview = TransactionMerger.mergeDuplicateTransactions(itemsForReview);
 
-      if (itemsForReview.isEmpty) return;
+      final int validCount = itemsForReview.where((item) => item['approvedByRegex'] == true).length;
+      if (showOnlyValid) {
+        if (validCount == 0) return;
+      } else {
+        if (itemsForReview.isEmpty) return;
+      }
 
       // Sort items by date ascending (oldest first)
       itemsForReview.sort((a, b) => (a['date'] as DateTime).compareTo(b['date'] as DateTime));
@@ -122,7 +127,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      'You have ${itemsForReview.length} new messages since your last logged transaction. Would you like to review and add them now?',
+                      'You have ${itemsForReview.length} new messages ($validCount valid) since your last logged transaction. Would you like to review and add them now?',
                       style: const TextStyle(color: Colors.white70, fontSize: 13),
                       textAlign: TextAlign.center,
                     ),

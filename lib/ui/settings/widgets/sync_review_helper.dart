@@ -149,11 +149,11 @@ void showSyncReviewDialog(
   final Set<int> processedIndices = {};
 
   final parser = SmsParserService();
-  final Map<int, ParsedSmsTransaction?> regexCache = {};
-  final Map<int, ParsedSmsTransaction?> geminiCache = {};
-  final Map<int, bool> geminiLoading = {};
-  final Map<int, bool> forceGemini = {};
-  final Map<int, bool> disagreed = {};
+  final Map<String, ParsedSmsTransaction?> regexCache = {};
+  final Map<String, ParsedSmsTransaction?> geminiCache = {};
+  final Map<String, bool> geminiLoading = {};
+  final Map<String, bool> forceGemini = {};
+  final Map<String, bool> disagreed = {};
 
   int? lastInitializedIndex;
   ParsedSmsTransaction? lastGemini;
@@ -665,21 +665,21 @@ void showSyncReviewDialog(
             final bodyText = currentReviewItems[index]['body'] as String;
             final isApproved = currentReviewItems[index]['approvedByRegex'] ?? false;
 
-            if (!regexCache.containsKey(index)) {
-              regexCache[index] = parser.parseRegexOnly(bodyText);
+            if (!regexCache.containsKey(bodyText)) {
+              regexCache[bodyText] = parser.parseRegexOnly(bodyText);
             }
 
-            final shouldCallGemini = isApproved || (forceGemini[index] ?? false);
+            final shouldCallGemini = isApproved || (forceGemini[bodyText] ?? false);
 
-            if (index == activeIndex && shouldCallGemini && !geminiCache.containsKey(index) && !(geminiLoading[index] ?? false)) {
-              geminiLoading[index] = true;
+            if (index == activeIndex && shouldCallGemini && !geminiCache.containsKey(bodyText) && !(geminiLoading[bodyText] ?? false)) {
+              geminiLoading[bodyText] = true;
               final activeCards = cardsState.valueOrNull;
               final activeBanks = bankAccountsState.valueOrNull;
               parser.parseGeminiOnly(bodyText, cards: activeCards, bankAccounts: activeBanks).then((geminiResult) {
                 if (geminiResult != null) {
                   setState(() {
-                    geminiCache[index] = geminiResult;
-                    geminiLoading[index] = false;
+                    geminiCache[bodyText] = geminiResult;
+                    geminiLoading[bodyText] = false;
                     if (lastInitializedIndex != activeIndex) {
                       controller.reset();
                     }
@@ -795,7 +795,7 @@ void showSyncReviewDialog(
                   });
                 } else {
                   setState(() {
-                    geminiCache[index] = ParsedSmsTransaction(
+                    geminiCache[bodyText] = ParsedSmsTransaction(
                       amount: 0.0,
                       description: '',
                       transactionType: 'expense',
@@ -803,12 +803,12 @@ void showSyncReviewDialog(
                       merchant: 'Unknown',
                       isTransaction: false,
                     );
-                    geminiLoading[index] = false;
+                    geminiLoading[bodyText] = false;
                   });
                 }
               }).catchError((e) {
                 setState(() {
-                  geminiCache[index] = ParsedSmsTransaction(
+                  geminiCache[bodyText] = ParsedSmsTransaction(
                     amount: 0.0,
                     description: '',
                     transactionType: 'expense',
@@ -816,7 +816,7 @@ void showSyncReviewDialog(
                     merchant: 'Unknown',
                     isTransaction: false,
                   );
-                  geminiLoading[index] = false;
+                  geminiLoading[bodyText] = false;
                 });
                 parser.logDebug('Gemini parse error: $e');
               });
@@ -829,8 +829,8 @@ void showSyncReviewDialog(
             ensureParsed(activeIndex + 2);
           }
 
-          final regexResult = regexCache[activeIndex];
-          final geminiResult = geminiCache[activeIndex];
+          final regexResult = regexCache[rawBody];
+          final geminiResult = geminiCache[rawBody];
 
           if (lastInitializedIndex != activeIndex || lastGemini != geminiResult || lastRegex != regexResult) {
             if (lastInitializedIndex != activeIndex) {
@@ -1149,11 +1149,11 @@ void showSyncReviewDialog(
                                     ),
                                   ),
                                 ),
-                              if (!(item['approvedByRegex'] ?? false) && !(forceGemini[activeIndex] ?? false) && geminiCache[activeIndex] == null) ...[
+                              if (!(item['approvedByRegex'] ?? false) && !(forceGemini[rawBody] ?? false) && geminiCache[rawBody] == null) ...[
                                 InkWell(
                                   onTap: () {
                                     setState(() {
-                                      forceGemini[activeIndex] = true;
+                                      forceGemini[rawBody] = true;
                                     });
                                     parser.logDebug('Manual Gemini request triggered for index $activeIndex: "$rawBody"');
                                   },
@@ -1230,7 +1230,7 @@ void showSyncReviewDialog(
                               ),
                             ),
                           ),
-                          if ((!(item['approvedByRegex'] ?? false) || (geminiResult != null && !geminiResult.isTransaction)) && !(disagreed[activeIndex] ?? false)) ...[
+                          if ((!(item['approvedByRegex'] ?? false) || (geminiResult != null && !geminiResult.isTransaction)) && !(disagreed[rawBody] ?? false)) ...[
                             const SizedBox(height: 16),
                             Container(
                               padding: const EdgeInsets.all(12),
@@ -1289,8 +1289,8 @@ void showSyncReviewDialog(
                                   onPressed: () {
                                     parser.logDebug('Disagreed with rejection (Message is transaction) for index $activeIndex: "$rawBody"');
                                     setState(() {
-                                      disagreed[activeIndex] = true;
-                                      forceGemini[activeIndex] = true;
+                                      disagreed[rawBody] = true;
+                                      forceGemini[rawBody] = true;
                                     });
                                   },
                                   icon: const Icon(Icons.close_rounded, color: Colors.black, size: 14),
@@ -1302,7 +1302,7 @@ void showSyncReviewDialog(
                               ],
                             ),
                           ] else ...[
-                          if (geminiLoading[activeIndex] ?? false)
+                          if (geminiLoading[rawBody] ?? false)
                             const Padding(
                               padding: EdgeInsets.only(top: 8.0),
                               child: Row(
@@ -1534,6 +1534,14 @@ void showSyncReviewDialog(
                                     onPressed: () async {
                                       final double amt = double.tryParse(controller.amountController.text) ?? 0.0;
                                       final merchant = controller.descriptionController.text.trim();
+
+                                      if (amt <= 0 || merchant.isEmpty || controller.selectedCategory.isEmpty) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          const SnackBar(content: Text('Please fill all required fields')),
+                                        );
+                                        return;
+                                      }
+
                                       if (controller.selectedCategory == 'Investment') {
                                         final name = controller.isCreatingNewInvestment ? controller.newInvestmentNameController.text.trim() : controller.selectedInvestmentName;
                                         if (name.isNotEmpty) {
@@ -1577,7 +1585,7 @@ void showSyncReviewDialog(
 
                                       final tx = Transaction()
                                         ..amount = amt
-                                        ..description = controller.selectedType == 'income' ? 'Received from $merchant' : 'Spent at $merchant'
+                                        ..description = merchant
                                         ..transactionType = controller.selectedType
                                         ..category = controller.selectedCategory
                                         ..timestamp = date
@@ -1619,7 +1627,7 @@ void showSyncReviewDialog(
                                               ..isLent = false
                                               ..amount = amt
                                               ..remainingBalance = amt
-                                              ..startDate = DateTime.now()
+                                              ..startDate = date
                                               ..paybackDate = controller.paybackDate
                                               ..interestRate = 0.0
                                               ..compoundInterval = 'none'
@@ -1632,7 +1640,41 @@ void showSyncReviewDialog(
                                         }
                                       }
 
-                                      if ((controller.selectedType == 'expense' || controller.selectedType == 'transfer') && controller.selectedDebtId != null) {
+                                      // Handle Split Expenses
+                                      if ((controller.selectedType == 'expense' || controller.selectedType == 'transfer') && controller.isSplit) {
+                                        final friend = controller.splitFriendController.text.trim();
+                                        final splitAmount = double.tryParse(controller.splitAmountController.text) ?? 0.0;
+                                        if (splitAmount > 0) {
+                                          tx.isSplit = true;
+                                          tx.splitDetails = [
+                                            TransactionSplitDetail()
+                                              ..friendName = friend.isNotEmpty ? friend : 'Friend'
+                                              ..amount = splitAmount
+                                              ..category = controller.selectedCategory
+                                              ..description = merchant
+                                          ];
+
+                                          if (controller.selectedSplitLoanId != null) {
+                                            tx.linkedLoanId = controller.selectedSplitLoanId;
+                                          } else if (friend.isNotEmpty) {
+                                            final loan = Loan()
+                                              ..contactName = friend
+                                              ..isLent = true
+                                              ..amount = splitAmount
+                                              ..remainingBalance = splitAmount
+                                              ..startDate = date
+                                              ..interestRate = 0.0
+                                              ..compoundInterval = 'none'
+                                              ..emiAmount = 0.0
+                                              ..isCompleted = false
+                                              ..linkedTransactionId = -1; // Sentinel
+                                            final savedId = await ref.read(loansProvider.notifier).addLoan(loan);
+                                            tx.linkedLoanId = savedId;
+                                          }
+                                        }
+                                      }
+
+                                      if ((controller.selectedType == 'expense' || controller.selectedType == 'transfer') && !controller.isSplit) {
                                         tx.linkedLoanId = controller.selectedDebtId;
                                       }
 

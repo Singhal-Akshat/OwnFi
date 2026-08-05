@@ -32,5 +32,30 @@ void main() {
       final result = TransactionMerger.mergeDuplicateTransactions(items);
       expect(result.length, 2);
     });
+
+    test('Should not merge transactions with identical source (e.g. SMS and SMS)', () {
+      final now = DateTime.now();
+      final items = [
+        {
+          'body': 'Spent Rs. 100 on Netflix',
+          'date': now,
+          'source': 'sms',
+          'approvedByRegex': true,
+          'isAlreadyRecorded': false,
+          'isSkipped': false,
+        },
+        {
+          'body': 'Spent Rs. 100 on Netflix',
+          'date': now,
+          'source': 'sms',
+          'approvedByRegex': true,
+          'isAlreadyRecorded': false,
+          'isSkipped': false,
+        }
+      ];
+
+      final result = TransactionMerger.mergeDuplicateTransactions(items);
+      expect(result.length, 2);
+    });
   });
 }

@@ -64,6 +64,9 @@ class TransactionMerger {
         if (mergedIndices.contains(j)) continue;
 
         final itemB = items[j];
+        final sourceB = itemB['source'] as String;
+        if (sourceA == sourceB) continue;
+
         final bodyB = itemB['body'] as String;
         final dateB = itemB['date'] as DateTime;
 

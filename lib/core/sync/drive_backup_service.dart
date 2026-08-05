@@ -20,8 +20,6 @@ class DriveBackupService {
   // Startup cloud sync pull check
   Future<bool> syncOnStartup(DatabaseService dbService) async {
     try {
-      final masterPassword = await _storage.read(key: 'sync_master_password') ?? '';
-      if (masterPassword.isEmpty) return false; // Cannot decrypt without master password
 
       final accounts = await _authManager.getLinkedAccounts();
       final primary = accounts.firstWhere(
@@ -33,11 +31,19 @@ class DriveBackupService {
       if (client == null) return false;
 
       final driveApi = drive.DriveApi(client);
-      final list = await driveApi.files.list(
+      var list = await driveApi.files.list(
         q: "name = 'money_tracker_backup.isar.enc' and parents in 'appDataFolder'",
         spaces: 'appDataFolder',
         $fields: 'files(id, name, modifiedTime)',
       );
+
+      if (list.files == null || list.files!.isEmpty) {
+        list = await driveApi.files.list(
+          q: "name = 'money_tracker_backup.isar' and parents in 'appDataFolder'",
+          spaces: 'appDataFolder',
+          $fields: 'files(id, name, modifiedTime)',
+        );
+      }
 
       if (list.files == null || list.files!.isEmpty) return false;
       final cloudFile = list.files!.first;
@@ -77,11 +83,6 @@ class DriveBackupService {
   // Backup Isar DB to Google Drive AppData folder
   Future<String?> backupToCloud(DatabaseService dbService) async {
     try {
-      final masterPassword = await _storage.read(key: 'sync_master_password') ?? '';
-      if (masterPassword.isEmpty) {
-        return 'Please configure a Master Password in Settings before backing up to Google Drive.';
-      }
-
       final accounts = await _authManager.getLinkedAccounts();
       final primary = accounts.firstWhere(
         (element) => element.isPrimary,
@@ -106,18 +107,15 @@ class DriveBackupService {
       if (!await isarDbFile.exists()) return 'Local database file not found.';
       final bytes = await isarDbFile.readAsBytes();
 
-      // Encrypt database bytes
-      final encryptedBytes = EncryptionHelper.encryptData(bytes, masterPassword);
-
       // Query for existing backup in AppData
       final list = await driveApi.files.list(
-        q: "name = 'money_tracker_backup.isar.enc' and parents in 'appDataFolder'",
+        q: "name = 'money_tracker_backup.isar' and parents in 'appDataFolder'",
         spaces: 'appDataFolder',
       );
 
-      final media = drive.Media(Stream.value(encryptedBytes), encryptedBytes.length);
+      final media = drive.Media(Stream.value(bytes), bytes.length);
       final driveFile = drive.File()
-        ..name = 'money_tracker_backup.isar.enc'
+        ..name = 'money_tracker_backup.isar'
         ..parents = ['appDataFolder'];
 
       if (list.files != null && list.files!.isNotEmpty) {
@@ -169,15 +167,13 @@ class DriveBackupService {
       };
       
       final keysBytes = utf8.encode(jsonEncode(keysMap));
-      // Encrypt keys bytes
-      final encryptedKeysBytes = EncryptionHelper.encryptData(Uint8List.fromList(keysBytes), masterPassword);
-      final keysMedia = drive.Media(Stream.value(encryptedKeysBytes), encryptedKeysBytes.length);
+      final keysMedia = drive.Media(Stream.value(keysBytes), keysBytes.length);
       final keysFile = drive.File()
-        ..name = 'money_tracker_keys.json.enc'
+        ..name = 'money_tracker_keys.json'
         ..parents = ['appDataFolder'];
 
       final keysList = await driveApi.files.list(
-        q: "name = 'money_tracker_keys.json.enc' and parents in 'appDataFolder'",
+        q: "name = 'money_tracker_keys.json' and parents in 'appDataFolder'",
         spaces: 'appDataFolder',
       );
       if (keysList.files != null && keysList.files!.isNotEmpty) {
@@ -207,9 +203,6 @@ class DriveBackupService {
   Future<String?> restoreFromCloud(DatabaseService dbService) async {
     try {
       final masterPassword = await _storage.read(key: 'sync_master_password') ?? '';
-      if (masterPassword.isEmpty) {
-        return 'Please configure/enter a Master Password to decrypt and restore Google Drive backup.';
-      }
 
       final accounts = await _authManager.getLinkedAccounts();
       final primary = accounts.firstWhere(
@@ -225,14 +218,24 @@ class DriveBackupService {
       final driveApi = drive.DriveApi(client);
 
       // Query for backup
-      final list = await driveApi.files.list(
+      var list = await driveApi.files.list(
         q: "name = 'money_tracker_backup.isar.enc' and parents in 'appDataFolder'",
         spaces: 'appDataFolder',
         $fields: 'files(id, name, modifiedTime)',
       );
 
+      bool isEncrypted = true;
       if (list.files == null || list.files!.isEmpty) {
-        return 'No encrypted backup file found on Google Drive AppData folder.';
+        list = await driveApi.files.list(
+          q: "name = 'money_tracker_backup.isar' and parents in 'appDataFolder'",
+          spaces: 'appDataFolder',
+          $fields: 'files(id, name, modifiedTime)',
+        );
+        isEncrypted = false;
+      }
+
+      if (list.files == null || list.files!.isEmpty) {
+        return 'No backup file found on Google Drive AppData folder.';
       }
       final cloudFile = list.files!.first;
       final fileId = cloudFile.id!;
@@ -248,8 +251,13 @@ class DriveBackupService {
       final List<int> dataBytes = [];
       await response.stream.forEach((element) => dataBytes.addAll(element));
 
-      // Decrypt database bytes
-      final decryptedBytes = EncryptionHelper.decryptData(Uint8List.fromList(dataBytes), masterPassword);
+      // Decrypt database bytes if encrypted
+      final Uint8List decryptedBytes;
+      if (isEncrypted) {
+        decryptedBytes = EncryptionHelper.decryptData(Uint8List.fromList(dataBytes), masterPassword);
+      } else {
+        decryptedBytes = Uint8List.fromList(dataBytes);
+      }
 
       // Close database, write files, re-initialize
       await dbService.close();
@@ -264,11 +272,20 @@ class DriveBackupService {
       await dbService.init();
 
       // Restore API keys if available
-      final keysList = await driveApi.files.list(
+      var keysList = await driveApi.files.list(
         q: "name = 'money_tracker_keys.json.enc' and parents in 'appDataFolder'",
         spaces: 'appDataFolder',
         $fields: 'files(id, name)',
       );
+      bool isKeysEncrypted = true;
+      if (keysList.files == null || keysList.files!.isEmpty) {
+        keysList = await driveApi.files.list(
+          q: "name = 'money_tracker_keys.json' and parents in 'appDataFolder'",
+          spaces: 'appDataFolder',
+          $fields: 'files(id, name)',
+        );
+        isKeysEncrypted = false;
+      }
       if (keysList.files != null && keysList.files!.isNotEmpty) {
         final keysResponse =
             await driveApi.files.get(
@@ -282,9 +299,14 @@ class DriveBackupService {
         );
         if (keysData.isNotEmpty) {
           try {
-            // Decrypt keys map
-            final decryptedKeysBytes = EncryptionHelper.decryptData(Uint8List.fromList(keysData), masterPassword);
-            final keysMap = jsonDecode(utf8.decode(decryptedKeysBytes));
+            // Decrypt keys map if encrypted
+            final Map<String, dynamic> keysMap;
+            if (isKeysEncrypted) {
+              final decryptedKeysBytes = EncryptionHelper.decryptData(Uint8List.fromList(keysData), masterPassword);
+              keysMap = jsonDecode(utf8.decode(decryptedKeysBytes));
+            } else {
+              keysMap = jsonDecode(utf8.decode(keysData));
+            }
             if (keysMap['ai_gemini_key'] != null) {
               await _storage.write(
                 key: 'ai_gemini_key',
