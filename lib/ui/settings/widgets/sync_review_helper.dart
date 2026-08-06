@@ -9,12 +9,9 @@ import 'package:isar/isar.dart';
 import '../../../../core/theme.dart';
 import '../../../../core/providers.dart';
 import '../../../../core/database_service.dart';
-import '../../../../features/expenses/models/transaction_model.dart';
 import '../../../../features/cards_loans/models/card_loan_models.dart';
-import '../../../../features/investments/models/holding_model.dart';
 import '../../../../features/parser/services/sms_parser_service.dart';
 import '../../../../features/expenses/ui/widgets/transaction_dialogs.dart';
-import '../../../../core/sync/google_auth_manager.dart';
 
 
 // Expose GlassBlur if defined locally or copy its style
@@ -1542,143 +1539,13 @@ void showSyncReviewDialog(
                                         return;
                                       }
 
-                                      if (controller.selectedCategory == 'Investment') {
-                                        final name = controller.isCreatingNewInvestment ? controller.newInvestmentNameController.text.trim() : controller.selectedInvestmentName;
-                                        if (name.isNotEmpty) {
-                                          Holding? targetHolding;
-                                          final existingInvestments = ref.read(holdingsProvider).valueOrNull ?? [];
-                                          for (final h in existingInvestments) {
-                                            if (h.name.toLowerCase() == name.toLowerCase()) {
-                                              targetHolding = h;
-                                              break;
-                                            }
-                                          }
-                                          if (targetHolding == null) {
-                                            targetHolding = Holding()
-                                              ..name = name
-                                              ..symbol = name.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toUpperCase()
-                                              ..assetType = controller.newInvestmentAssetType
-                                              ..broker = 'manual'
-                                              ..quantity = 0.0
-                                              ..buyAvgPrice = 0.0
-                                              ..currentPrice = 0.0;
-                                          }
-
-                                          if (targetHolding.assetType == 'stable') {
-                                            targetHolding.quantity += amt;
-                                            targetHolding.buyAvgPrice = 1.0;
-                                            targetHolding.currentPrice = 1.0;
-                                          } else {
-                                            final double oldCost = targetHolding.buyAvgPrice * targetHolding.quantity;
-                                            final double newCost = oldCost + amt;
-                                            targetHolding.quantity += 1.0;
-                                            targetHolding.buyAvgPrice = targetHolding.quantity > 0 ? newCost / targetHolding.quantity : 0.0;
-                                            if (targetHolding.currentPrice == 0.0) {
-                                              targetHolding.currentPrice = targetHolding.buyAvgPrice;
-                                            }
-                                          }
-                                          targetHolding.lastUpdated = DateTime.now();
-                                          await ref.read(databaseServiceProvider).saveHolding(targetHolding);
-                                          await ref.read(holdingsProvider.notifier).loadHoldings();
-                                        }
-                                      }
-
-                                      final tx = Transaction()
-                                        ..amount = amt
-                                        ..description = merchant
-                                        ..transactionType = controller.selectedType
-                                        ..category = controller.selectedCategory
-                                        ..timestamp = date
-                                        ..source = item['source'] ?? 'sms'
-                                        ..parserSource = geminiResult != null ? 'gemini' : 'regex'
-                                        ..rawMessage = rawBody;
-
-                                      if (controller.selectedType == 'transfer') {
-                                        tx.accountName = controller.selectedAccount;
-                                        if (controller.selectedToAccount.startsWith('card:')) {
-                                          tx.cardId = controller.selectedToAccount.substring(5);
-                                        } else if (controller.selectedToAccount.startsWith('bank:')) {
-                                          tx.cardId = controller.selectedToAccount;
-                                        } else {
-                                          tx.cardId = null;
-                                        }
-                                      } else {
-                                        if (controller.selectedAccount.startsWith('card:')) {
-                                          tx.cardId = controller.selectedAccount.substring(5);
-                                          tx.accountName = 'Credit Card';
-                                        } else {
-                                          tx.cardId = null;
-                                          tx.accountName = controller.selectedAccount;
-                                        }
-                                      }
-
-                                      if (controller.selectedType == 'income' && controller.isPayback) {
-                                        final contact = controller.paybackContactController.text.trim();
-                                        if (contact.isNotEmpty) {
-                                          final allLoans = ref.read(loansProvider).valueOrNull ?? [];
-                                          try {
-                                            final existing = allLoans.firstWhere(
-                                              (l) => !l.isCompleted && l.contactName.trim().toLowerCase() == contact.toLowerCase(),
-                                            );
-                                            tx.linkedLoanId = existing.id;
-                                          } catch (_) {
-                                            final loan = Loan()
-                                              ..contactName = contact
-                                              ..isLent = false
-                                              ..amount = amt
-                                              ..remainingBalance = amt
-                                              ..startDate = date
-                                              ..paybackDate = controller.paybackDate
-                                              ..interestRate = 0.0
-                                              ..compoundInterval = 'none'
-                                              ..emiAmount = 0.0
-                                              ..isCompleted = false
-                                              ..linkedTransactionId = -1; // Sentinel
-                                            final savedId = await ref.read(loansProvider.notifier).addLoan(loan);
-                                            tx.linkedLoanId = savedId;
-                                          }
-                                        }
-                                      }
-
-                                      // Handle Split Expenses
-                                      if ((controller.selectedType == 'expense' || controller.selectedType == 'transfer') && controller.isSplit) {
-                                        final friend = controller.splitFriendController.text.trim();
-                                        final splitAmount = double.tryParse(controller.splitAmountController.text) ?? 0.0;
-                                        if (splitAmount > 0) {
-                                          tx.isSplit = true;
-                                          tx.splitDetails = [
-                                            TransactionSplitDetail()
-                                              ..friendName = friend.isNotEmpty ? friend : 'Friend'
-                                              ..amount = splitAmount
-                                              ..category = controller.selectedCategory
-                                              ..description = merchant
-                                          ];
-
-                                          if (controller.selectedSplitLoanId != null) {
-                                            tx.linkedLoanId = controller.selectedSplitLoanId;
-                                          } else if (friend.isNotEmpty) {
-                                            final loan = Loan()
-                                              ..contactName = friend
-                                              ..isLent = true
-                                              ..amount = splitAmount
-                                              ..remainingBalance = splitAmount
-                                              ..startDate = date
-                                              ..interestRate = 0.0
-                                              ..compoundInterval = 'none'
-                                              ..emiAmount = 0.0
-                                              ..isCompleted = false
-                                              ..linkedTransactionId = -1; // Sentinel
-                                            final savedId = await ref.read(loansProvider.notifier).addLoan(loan);
-                                            tx.linkedLoanId = savedId;
-                                          }
-                                        }
-                                      }
-
-                                      if ((controller.selectedType == 'expense' || controller.selectedType == 'transfer') && !controller.isSplit) {
-                                        tx.linkedLoanId = controller.selectedDebtId;
-                                      }
-
-                                      await ref.read(transactionsProvider.notifier).addTransaction(tx);
+                                      await controller.buildAndSaveTransaction(
+                                        ref: ref,
+                                        timestamp: date,
+                                        fallbackSource: item['source'] ?? 'sms',
+                                        parserSource: geminiResult != null ? 'gemini' : 'regex',
+                                        rawMessage: rawBody,
+                                      );
 
                                       parser.logDebug('Approve clicked for index $activeIndex. Parsed: Amount=$amt, Merchant="$merchant", Type="${controller.selectedType}", Category="${controller.selectedCategory}", Account="${controller.selectedAccount}", Source="${geminiResult != null ? "gemini" : "regex"}". Raw body: "$rawBody"');
                                       setState(() {

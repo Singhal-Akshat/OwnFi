@@ -251,9 +251,8 @@ class SmsParserService {
     return _decodeAiJson(geminiRaw);
   }
 
-  Future<bool> isTransactionalSms(String smsBody) async {
+  bool isTransactionalSmsSync(String smsBody, SharedPreferences prefs) {
     final body = smsBody.trim();
-    final prefs = await SharedPreferences.getInstance();
     final customRedList = prefs.getStringList('custom_red_flags') ?? [];
     final customGreenList = prefs.getStringList('custom_green_flags') ?? [];
 
@@ -280,6 +279,11 @@ class SmsParserService {
     }
 
     return _parseRegex(body) != null;
+  }
+
+  Future<bool> isTransactionalSms(String smsBody) async {
+    final prefs = await SharedPreferences.getInstance();
+    return isTransactionalSmsSync(smsBody, prefs);
   }
 
   ParsedSmsTransaction? _decodeAiJson(String? jsonStr) {

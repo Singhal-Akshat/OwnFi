@@ -458,9 +458,35 @@ class DatabaseService {
             if (oldLoan != null) {
               if (oldLoan.linkedTransactionId == oldTx.id) {
                 // This transaction created the old loan.
-                if (transaction.linkedLoanId != oldTx.linkedLoanId) {
-                  // It was unlinked, so delete the old loan.
-                  await isar.loans.delete(oldLoan.id);
+                final bool isUnlinked = transaction.linkedLoanId != oldTx.linkedLoanId || (oldTx.isSplit && !transaction.isSplit);
+                if (isUnlinked) {
+                  // It was unlinked or is no longer a split transaction.
+                  // Check if there are other transactions linked to this loan.
+                  final linkedTxs = await isar.transactions
+                      .filter()
+                      .linkedLoanIdEqualTo(oldLoan.id)
+                      .findAll();
+                  final otherLinksCount = linkedTxs.where((tx) => tx.id != oldTx.id).length;
+                  if (otherLinksCount == 0) {
+                    // No other transactions are linked. Safe to delete.
+                    await isar.loans.delete(oldLoan.id);
+                  } else {
+                    // Other transactions are linked. Revert this transaction's creation effect,
+                    // clear the creator link, and keep the loan.
+                    final double oldAmt = oldTx.isSplit && oldTx.splitDetails.isNotEmpty
+                        ? oldTx.splitDetails.first.amount
+                        : oldTx.amount;
+                    oldLoan.amount -= oldAmt;
+                    oldLoan.remainingBalance -= oldAmt;
+                    if (oldLoan.amount < 0) oldLoan.amount = 0;
+                    if (oldLoan.remainingBalance < 0) oldLoan.remainingBalance = 0;
+                    oldLoan.linkedTransactionId = null; // Clear the creation link
+                    oldLoan.isCompleted = oldLoan.remainingBalance == 0;
+                    await isar.loans.put(oldLoan);
+                  }
+                  if (transaction.linkedLoanId == oldTx.linkedLoanId) {
+                    transaction.linkedLoanId = null; // Clear link on transaction
+                  }
                 } else {
                   // It's still linked, so adjust its original amount and remaining balance.
                   final double oldAmt = oldTx.isSplit && oldTx.splitDetails.isNotEmpty

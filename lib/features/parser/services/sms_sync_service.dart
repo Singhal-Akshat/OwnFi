@@ -113,6 +113,15 @@ class SmsSyncService {
     final prefs = await SharedPreferences.getInstance();
     final skippedList = prefs.getStringList('skipped_sms_messages') ?? [];
 
+    final allNonDeletedTxs = await isar.transactions
+        .filter()
+        .isDeletedEqualTo(false)
+        .findAll();
+    final existingRawMessages = allNonDeletedTxs
+        .map((tx) => tx.rawMessage)
+        .whereType<String>()
+        .toSet();
+
     // 5. Pre-parse all messages via API before opening a DB transaction
     List<MapEntry<SmsMessage, ParsedSmsTransaction>> parsedMessages = [];
     for (final msg in newMessages) {
@@ -120,11 +129,7 @@ class SmsSyncService {
       if (skippedList.contains(msg.body)) continue;
 
       // Skip parsing if this raw message is already recorded in the database
-      final isAlreadyRecorded = await isar.transactions
-          .filter()
-          .rawMessageEqualTo(msg.body)
-          .isDeletedEqualTo(false)
-          .findFirst() != null;
+      final isAlreadyRecorded = existingRawMessages.contains(msg.body);
       if (isAlreadyRecorded) continue;
 
       final parsed = await _parser.parseAsync(
@@ -339,15 +344,33 @@ class SmsSyncService {
 
     final prefs = await SharedPreferences.getInstance();
     final skippedList = prefs.getStringList('skipped_sms_messages') ?? [];
+    final regexSkippedList = prefs.getStringList('regex_skipped_messages') ?? [];
+    bool regexSkippedListChanged = false;
+
+    // Pre-fetch all non-deleted transactions for duplicate check
+    final allNonDeletedTxs = await isar.transactions
+        .filter()
+        .isDeletedEqualTo(false)
+        .findAll();
+    final existingRawMessages = allNonDeletedTxs
+        .map((tx) => tx.rawMessage)
+        .whereType<String>()
+        .toSet();
+
+    // Pre-fetch only transactions in the possible sync date range for similar check
+    final minDate = thresholdDate.subtract(const Duration(minutes: 15));
+    final maxDate = (endDate ?? DateTime.now()).add(const Duration(minutes: 15));
+    final rangeTxs = await isar.transactions
+        .filter()
+        .timestampBetween(minDate, maxDate)
+        .and()
+        .isDeletedEqualTo(false)
+        .findAll();
 
     for (final msg in newMessages) {
       if (msg.body == null) continue;
 
-      var isAlreadyRecorded = await isar.transactions
-          .filter()
-          .rawMessageEqualTo(msg.body)
-          .isDeletedEqualTo(false)
-          .findFirst() != null;
+      var isAlreadyRecorded = existingRawMessages.contains(msg.body);
 
       if (!isAlreadyRecorded) {
         final parsedRegex = _parser.parseRegexOnly(msg.body!);
@@ -373,11 +396,12 @@ class SmsSyncService {
           final txDate = msg.date ?? DateTime.now();
           final startTime = txDate.subtract(const Duration(minutes: 15));
           final endTime = txDate.add(const Duration(minutes: 15));
-          final similarTxs = await isar.transactions
-              .filter()
-              .timestampBetween(startTime, endTime)
-              .isDeletedEqualTo(false)
-              .findAll();
+
+          // Check similar transactions in Dart memory instead of Isar query inside loop
+          final similarTxs = rangeTxs.where((tx) => 
+              tx.timestamp.isAfter(startTime) && 
+              tx.timestamp.isBefore(endTime));
+
           for (final tx in similarTxs) {
             final diff = (tx.amount - amt).abs();
             if (diff < 0.01) {
@@ -398,10 +422,10 @@ class SmsSyncService {
         continue;
       }
 
-      final isTx = await _parser.isTransactionalSms(msg.body!);
+      // Check transaction status using the synchronous parser method
+      final isTx = _parser.isTransactionalSmsSync(msg.body!, prefs);
 
       if (!isTx) {
-        final regexSkippedList = prefs.getStringList('regex_skipped_messages') ?? [];
         final msgJson = jsonEncode({
           'body': msg.body,
           'date': (msg.date ?? DateTime.now()).toIso8601String(),
@@ -413,7 +437,7 @@ class SmsSyncService {
           if (regexSkippedList.length > 200) {
             regexSkippedList.removeLast();
           }
-          await prefs.setStringList('regex_skipped_messages', regexSkippedList);
+          regexSkippedListChanged = true;
         }
       }
 
@@ -425,6 +449,10 @@ class SmsSyncService {
         'isAlreadyRecorded': isAlreadyRecorded,
         'isSkipped': isSkipped,
       });
+    }
+
+    if (regexSkippedListChanged) {
+      await prefs.setStringList('regex_skipped_messages', regexSkippedList);
     }
 
     return results;

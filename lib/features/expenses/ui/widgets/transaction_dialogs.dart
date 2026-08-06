@@ -16,6 +16,8 @@ import 'package:my_personal_tracker/features/cards_loans/models/card_loan_models
 import 'package:my_personal_tracker/features/investments/models/holding_model.dart';
 import '../../../../ui/settings/widgets/bank_account_card.dart';
 
+import '../../../../core/utils/calculator_parser.dart';
+
 class TransactionFormController {
   final amountController = TextEditingController();
   final descriptionController = TextEditingController();
@@ -80,6 +82,186 @@ class TransactionFormController {
     selectedInvestmentName = '';
     newInvestmentNameController.clear();
     newInvestmentAssetType = 'stock';
+  }
+
+  Future<Transaction> buildAndSaveTransaction({
+    required WidgetRef ref,
+    required DateTime timestamp,
+    Transaction? existingTransaction,
+    String? fallbackSource,
+    String? parserSource,
+    String? rawMessage,
+  }) async {
+    final double amount = CalculatorParser.evaluate(amountController.text) ?? 
+        double.tryParse(amountController.text) ?? 0.0;
+    final desc = descriptionController.text.trim();
+    final category = selectedCategory;
+
+    // Handle investments saving
+    if (category == 'Investment') {
+      final name = isCreatingNewInvestment ? newInvestmentNameController.text.trim() : selectedInvestmentName;
+      if (name.isNotEmpty) {
+        final existingInvestments = ref.read(holdingsProvider).valueOrNull ?? [];
+        Holding? targetHolding;
+        for (final h in existingInvestments) {
+          if (h.name.toLowerCase() == name.toLowerCase()) {
+            targetHolding = h;
+            break;
+          }
+        }
+        if (targetHolding == null) {
+          targetHolding = Holding()
+            ..name = name
+            ..symbol = name.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toUpperCase()
+            ..assetType = newInvestmentAssetType
+            ..broker = 'manual'
+            ..quantity = 0.0
+            ..buyAvgPrice = 0.0
+            ..currentPrice = 0.0;
+        }
+
+        if (targetHolding.assetType == 'stable') {
+          targetHolding.quantity += amount;
+          targetHolding.buyAvgPrice = 1.0;
+          targetHolding.currentPrice = 1.0;
+        } else {
+          final double oldCost = targetHolding.buyAvgPrice * targetHolding.quantity;
+          final double newCost = oldCost + amount;
+          targetHolding.quantity += 1.0;
+          targetHolding.buyAvgPrice = targetHolding.quantity > 0 ? newCost / targetHolding.quantity : 0.0;
+          if (targetHolding.currentPrice == 0.0) {
+            targetHolding.currentPrice = targetHolding.buyAvgPrice;
+          }
+        }
+        targetHolding.lastUpdated = DateTime.now();
+        await ref.read(databaseServiceProvider).saveHolding(targetHolding);
+        await ref.read(holdingsProvider.notifier).loadHoldings();
+      }
+    }
+
+    final tx = existingTransaction ?? Transaction();
+    tx.amount = amount;
+    tx.description = desc;
+    tx.category = category;
+    tx.timestamp = timestamp;
+    if (existingTransaction == null) {
+      tx.source = fallbackSource ?? 'manual';
+    }
+    tx.transactionType = selectedType;
+    tx.receiptPath = selectedReceiptPath;
+    tx.parserSource = parserSource;
+    tx.rawMessage = rawMessage;
+
+    if (selectedType == 'transfer') {
+      tx.accountName = selectedAccount;
+      if (selectedToAccount.startsWith('card:')) {
+        tx.cardId = selectedToAccount.substring(5);
+      } else if (selectedToAccount.startsWith('bank:')) {
+        tx.cardId = selectedToAccount;
+      } else {
+        tx.cardId = null;
+      }
+    } else {
+      if (selectedAccount.startsWith('card:')) {
+        tx.cardId = selectedAccount.substring(5);
+        tx.accountName = 'Credit Card';
+      } else {
+        tx.cardId = null;
+        tx.accountName = selectedAccount;
+      }
+    }
+
+    // Handle Loan updates
+    if (selectedType == 'income') {
+      if (isPayback) {
+        final contact = paybackContactController.text.trim();
+        if (contact.isNotEmpty) {
+          final allLoans = ref.read(loansProvider).valueOrNull ?? [];
+          if (selectedDebtId != null) {
+            tx.linkedLoanId = selectedDebtId;
+            // Update payback date if changed
+            try {
+              final target = allLoans.firstWhere((l) => l.id == selectedDebtId);
+              if (target.paybackDate != paybackDate) {
+                target.paybackDate = paybackDate;
+                await ref.read(loansProvider.notifier).addLoan(target);
+              }
+            } catch (_) {}
+          } else {
+            final loan = Loan()
+              ..contactName = contact
+              ..isLent = false
+              ..amount = amount
+              ..remainingBalance = amount
+              ..startDate = DateTime.now()
+              ..paybackDate = paybackDate
+              ..interestRate = 0.0
+              ..compoundInterval = 'none'
+              ..emiAmount = 0.0
+              ..isCompleted = false
+              ..linkedTransactionId = -1; // Sentinel
+            final savedId = await ref.read(loansProvider.notifier).addLoan(loan);
+            tx.linkedLoanId = savedId;
+          }
+        }
+      } else {
+        tx.linkedLoanId = selectedDebtId;
+      }
+    }
+
+    // Handle Split Expenses
+    if ((selectedType == 'expense' || selectedType == 'transfer') && isSplit) {
+      final friend = splitFriendController.text.trim();
+      final splitAmount = CalculatorParser.evaluate(splitAmountController.text) ?? 
+          double.tryParse(splitAmountController.text) ?? 0.0;
+      if (splitAmount > 0) {
+        tx.isSplit = true;
+        tx.splitDetails = [
+          TransactionSplitDetail()
+            ..friendName = friend.isNotEmpty ? friend : 'Friend'
+            ..amount = splitAmount
+            ..category = category
+            ..description = desc
+        ];
+
+        if (selectedSplitLoanId != null) {
+          tx.linkedLoanId = selectedSplitLoanId;
+        } else if (friend.isNotEmpty) {
+          final loan = Loan()
+            ..contactName = friend
+            ..isLent = true
+            ..amount = splitAmount
+            ..remainingBalance = splitAmount
+            ..startDate = timestamp
+            ..interestRate = 0.0
+            ..compoundInterval = 'none'
+            ..emiAmount = 0.0
+            ..isCompleted = false
+            ..linkedTransactionId = -1; // Sentinel
+          final savedId = await ref.read(loansProvider.notifier).addLoan(loan);
+          tx.linkedLoanId = savedId;
+        }
+      } else {
+        tx.isSplit = false;
+        tx.splitDetails = [];
+      }
+    } else {
+      tx.isSplit = false;
+      tx.splitDetails = [];
+    }
+
+    // Handle Loan updates
+    if ((selectedType == 'expense' || selectedType == 'transfer') && !isSplit) {
+      tx.linkedLoanId = selectedDebtId;
+    }
+
+    if (existingTransaction == null) {
+      await ref.read(transactionsProvider.notifier).addTransaction(tx);
+    } else {
+      await ref.read(transactionsProvider.notifier).updateTransaction(tx);
+    }
+
+    return tx;
   }
 }
 
@@ -154,6 +336,16 @@ class _AccountLogoThumbState extends State<_AccountLogoThumb> {
 
 class TransactionFormFields extends ConsumerWidget {
   final TransactionFormController controller;
+
+  String? _getExpressionPreview(String text) {
+    if (text.isEmpty) return null;
+    if (!text.contains(RegExp(r'[\+\-\*/]'))) return null;
+    final val = CalculatorParser.evaluate(text);
+    if (val != null) {
+      return '= ₹${val.toStringAsFixed(2).replaceAll(RegExp(r'\.00$'), '')}';
+    }
+    return 'Invalid expression';
+  }
   final VoidCallback onStateChanged;
   final List<String> expenseCategories;
   final List<String> incomeCategories;
@@ -359,6 +551,7 @@ class TransactionFormFields extends ConsumerWidget {
               decoration: InputDecoration(
                 labelText: 'Amount (INR)',
                 prefixText: '₹ ',
+                helperText: _getExpressionPreview(controller.amountController.text),
                 border: const OutlineInputBorder(),
                 suffixIcon: controller.selectedReceiptPath != null
                     ? IconButton(
@@ -376,7 +569,10 @@ class TransactionFormFields extends ConsumerWidget {
                       )
                     : null,
               ),
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: TextInputType.text,
+              onChanged: (val) {
+                onStateChanged();
+              },
             ),
             const SizedBox(height: 12),
 
@@ -691,9 +887,9 @@ class TransactionFormFields extends ConsumerWidget {
             ],
 
             // Repayment fields for Expense, Transfer, or Income (if not payback)
-            if (controller.selectedType == 'expense' ||
+            if ((controller.selectedType == 'expense' ||
                 controller.selectedType == 'transfer' ||
-                (controller.selectedType == 'income' && !controller.isPayback)) ...[
+                (controller.selectedType == 'income' && !controller.isPayback)) && !controller.isSplit) ...[
               if (activeLoans.isNotEmpty) ...[
                 DropdownButtonFormField<int?>(
                   value: controller.selectedDebtId,
@@ -827,12 +1023,16 @@ class TransactionFormFields extends ConsumerWidget {
                 const SizedBox(height: 8),
                 TextField(
                   controller: controller.splitAmountController,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Owed Amount',
                     prefixText: '₹ ',
-                    border: OutlineInputBorder(),
+                    helperText: _getExpressionPreview(controller.splitAmountController.text),
+                    border: const OutlineInputBorder(),
                   ),
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: TextInputType.text,
+                  onChanged: (val) {
+                    onStateChanged();
+                  },
                 ),
               ],
             ],
@@ -1074,188 +1274,85 @@ Future<void> showTransactionEntryDialog(
                         transferCategories: transferCategories,
                       ),
                       const SizedBox(height: 20),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: const Text('Cancel', style: TextStyle(color: Colors.white70)),
-                          ),
-                          const SizedBox(width: 8),
-                          ElevatedButton(
-                            onPressed: () async {
-                              final double amount = double.tryParse(controller.amountController.text) ?? 0.0;
-                              final desc = controller.descriptionController.text.trim();
-                              final category = controller.selectedCategory;
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.end,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: const Text('Cancel', style: TextStyle(color: Colors.white70)),
+                            ),
+                            if (existingTransaction == null)
+                              ElevatedButton(
+                                onPressed: () async {
+                                  final double amount = CalculatorParser.evaluate(controller.amountController.text) ?? 
+                                      double.tryParse(controller.amountController.text) ?? 0.0;
+                                  final desc = controller.descriptionController.text.trim();
+                                  final category = controller.selectedCategory;
 
-                              if (amount <= 0 || desc.isEmpty || category.isEmpty) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Please fill all required fields')),
+                                  if (amount <= 0 || desc.isEmpty || category.isEmpty) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('Please fill all required fields')),
+                                    );
+                                    return;
+                                  }
+
+                                  await controller.buildAndSaveTransaction(
+                                    ref: ref,
+                                    timestamp: selectedDateTime,
+                                    existingTransaction: null,
+                                    fallbackSource: 'manual',
+                                  );
+
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Transaction saved!')),
+                                  );
+
+                                  // Reset form, keeping previous state settings like type, category, account
+                                  controller.reset(
+                                    type: controller.selectedType,
+                                    category: controller.selectedCategory,
+                                    account: controller.selectedAccount,
+                                    toAccount: controller.selectedToAccount,
+                                  );
+
+                                  setState(() {});
+                                },
+                                style: ElevatedButton.styleFrom(backgroundColor: AppColors.neonEmerald),
+                                child: const Text('Save & Add Another', style: TextStyle(color: Colors.black)),
+                              ),
+                            ElevatedButton(
+                              onPressed: () async {
+                                final double amount = CalculatorParser.evaluate(controller.amountController.text) ?? 
+                                    double.tryParse(controller.amountController.text) ?? 0.0;
+                                final desc = controller.descriptionController.text.trim();
+                                final category = controller.selectedCategory;
+
+                                if (amount <= 0 || desc.isEmpty || category.isEmpty) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Please fill all required fields')),
+                                  );
+                                  return;
+                                }
+
+                                await controller.buildAndSaveTransaction(
+                                  ref: ref,
+                                  timestamp: selectedDateTime,
+                                  existingTransaction: existingTransaction,
+                                  fallbackSource: 'manual',
                                 );
-                                return;
-                              }
 
-                              // Handle investments saving
-                              if (category == 'Investment') {
-                                final name = controller.isCreatingNewInvestment ? controller.newInvestmentNameController.text.trim() : controller.selectedInvestmentName;
-                                if (name.isNotEmpty) {
-                                  final existingInvestments = ref.read(holdingsProvider).valueOrNull ?? [];
-                                  Holding? targetHolding;
-                                  for (final h in existingInvestments) {
-                                    if (h.name.toLowerCase() == name.toLowerCase()) {
-                                      targetHolding = h;
-                                      break;
-                                    }
-                                  }
-                                  if (targetHolding == null) {
-                                    targetHolding = Holding()
-                                      ..name = name
-                                      ..symbol = name.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toUpperCase()
-                                      ..assetType = controller.newInvestmentAssetType
-                                      ..broker = 'manual'
-                                      ..quantity = 0.0
-                                      ..buyAvgPrice = 0.0
-                                      ..currentPrice = 0.0;
-                                  }
-
-                                  if (targetHolding.assetType == 'stable') {
-                                    targetHolding.quantity += amount;
-                                    targetHolding.buyAvgPrice = 1.0;
-                                    targetHolding.currentPrice = 1.0;
-                                  } else {
-                                    final double oldCost = targetHolding.buyAvgPrice * targetHolding.quantity;
-                                    final double newCost = oldCost + amount;
-                                    targetHolding.quantity += 1.0;
-                                    targetHolding.buyAvgPrice = targetHolding.quantity > 0 ? newCost / targetHolding.quantity : 0.0;
-                                    if (targetHolding.currentPrice == 0.0) {
-                                      targetHolding.currentPrice = targetHolding.buyAvgPrice;
-                                    }
-                                  }
-                                  targetHolding.lastUpdated = DateTime.now();
-                                  await ref.read(databaseServiceProvider).saveHolding(targetHolding);
-                                  await ref.read(holdingsProvider.notifier).loadHoldings();
-                                }
-                              }
-
-                              final tx = existingTransaction ?? Transaction();
-                              tx.amount = amount;
-                              tx.description = desc;
-                              tx.category = category;
-                              tx.timestamp = selectedDateTime;
-                              if (existingTransaction == null) {
-                                tx.source = 'manual';
-                              }
-                              tx.transactionType = controller.selectedType;
-                              tx.receiptPath = controller.selectedReceiptPath;
-
-                              if (controller.selectedType == 'transfer') {
-                                tx.accountName = controller.selectedAccount;
-                                if (controller.selectedToAccount.startsWith('card:')) {
-                                  tx.cardId = controller.selectedToAccount.substring(5);
-                                } else if (controller.selectedToAccount.startsWith('bank:')) {
-                                  tx.cardId = controller.selectedToAccount;
-                                } else {
-                                  tx.cardId = null;
-                                }
-                              } else {
-                                if (controller.selectedAccount.startsWith('card:')) {
-                                  tx.cardId = controller.selectedAccount.substring(5);
-                                  tx.accountName = 'Credit Card';
-                                } else {
-                                  tx.cardId = null;
-                                  tx.accountName = controller.selectedAccount;
-                                }
-                              }
-
-                              // Handle Loan updates
-                              if (controller.selectedType == 'income') {
-                                if (controller.isPayback) {
-                                  final contact = controller.paybackContactController.text.trim();
-                                  if (contact.isNotEmpty) {
-                                    final allLoans = ref.read(loansProvider).valueOrNull ?? [];
-                                    if (controller.selectedDebtId != null) {
-                                      tx.linkedLoanId = controller.selectedDebtId;
-                                      // Update payback date if changed
-                                      try {
-                                        final target = allLoans.firstWhere((l) => l.id == controller.selectedDebtId);
-                                        if (target.paybackDate != controller.paybackDate) {
-                                          target.paybackDate = controller.paybackDate;
-                                          await ref.read(loansProvider.notifier).addLoan(target);
-                                        }
-                                      } catch (_) {}
-                                    } else {
-                                      final loan = Loan()
-                                        ..contactName = contact
-                                        ..isLent = false
-                                        ..amount = amount
-                                        ..remainingBalance = amount
-                                        ..startDate = DateTime.now()
-                                        ..paybackDate = controller.paybackDate
-                                        ..interestRate = 0.0
-                                        ..compoundInterval = 'none'
-                                        ..emiAmount = 0.0
-                                        ..isCompleted = false
-                                        ..linkedTransactionId = -1; // Sentinel
-                                      final savedId = await ref.read(loansProvider.notifier).addLoan(loan);
-                                      tx.linkedLoanId = savedId;
-                                    }
-                                  }
-                                } else {
-                                  tx.linkedLoanId = controller.selectedDebtId;
-                                }
-                              }
-
-                              // Handle Split Expenses
-                              if ((controller.selectedType == 'expense' || controller.selectedType == 'transfer') && controller.isSplit) {
-                                final friend = controller.splitFriendController.text.trim();
-                                final splitAmount = double.tryParse(controller.splitAmountController.text) ?? 0.0;
-                                if (splitAmount > 0) {
-                                  tx.isSplit = true;
-                                  tx.splitDetails = [
-                                    TransactionSplitDetail()
-                                      ..friendName = friend.isNotEmpty ? friend : 'Friend'
-                                      ..amount = splitAmount
-                                      ..category = category
-                                      ..description = desc
-                                  ];
-
-                                  if (controller.selectedSplitLoanId != null) {
-                                    tx.linkedLoanId = controller.selectedSplitLoanId;
-                                  } else if (friend.isNotEmpty) {
-                                    final loan = Loan()
-                                      ..contactName = friend
-                                      ..isLent = true
-                                      ..amount = splitAmount
-                                      ..remainingBalance = splitAmount
-                                      ..startDate = selectedDateTime
-                                      ..interestRate = 0.0
-                                      ..compoundInterval = 'none'
-                                      ..emiAmount = 0.0
-                                      ..isCompleted = false
-                                      ..linkedTransactionId = -1; // Sentinel
-                                    final savedId = await ref.read(loansProvider.notifier).addLoan(loan);
-                                    tx.linkedLoanId = savedId;
-                                  }
-                                }
-                              }
-
-                              // Handle Loan updates
-                              if ((controller.selectedType == 'expense' || controller.selectedType == 'transfer') && !controller.isSplit) {
-                                tx.linkedLoanId = controller.selectedDebtId;
-                              }
-
-                              if (existingTransaction == null) {
-                                await ref.read(transactionsProvider.notifier).addTransaction(tx);
-                              } else {
-                                await ref.read(transactionsProvider.notifier).updateTransaction(tx);
-                              }
-
-                              Navigator.pop(context);
-                            },
-                            style: ElevatedButton.styleFrom(backgroundColor: AppColors.neonTeal),
-                            child: Text(existingTransaction != null ? 'Save Changes' : 'Add Transaction', style: const TextStyle(color: Colors.black)),
-                          ),
-                        ],
+                                Navigator.pop(context);
+                              },
+                              style: ElevatedButton.styleFrom(backgroundColor: AppColors.neonTeal),
+                              child: Text(existingTransaction != null ? 'Save Changes' : 'Add Transaction', style: const TextStyle(color: Colors.black)),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   );
