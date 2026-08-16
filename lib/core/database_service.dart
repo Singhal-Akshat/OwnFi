@@ -111,6 +111,23 @@ class DatabaseService {
     await migrationManager.runMigrations(_isar!);
 
     await seedDemoData();
+    await _fixLegacyLogoAssets();
+  }
+
+  Future<void> _fixLegacyLogoAssets() async {
+    final banks = await isar.bankAccounts.where().findAll();
+    bool needsUpdate = false;
+    for (final bank in banks) {
+      if (bank.logoAsset == 'SBI.svg') {
+        bank.logoAsset = 'SBI-logo.svg';
+        needsUpdate = true;
+      }
+    }
+    if (needsUpdate) {
+      await isar.writeTxn(() async {
+        await isar.bankAccounts.putAll(banks);
+      });
+    }
   }
 
   Future<void> close() async {
@@ -261,7 +278,7 @@ class DatabaseService {
         ..fullAccountNumber = _encrypt('30012345678')
         ..ifscCode = _encrypt('SBIN0000301')
         ..balance = 45320.0
-        ..logoAsset = 'SBI.svg'
+        ..logoAsset = 'SBI-logo.svg'
         ..colorHex = '#2196F3';
 
       await isar.bankAccounts.putAll([bank1, bank2]);
@@ -301,12 +318,7 @@ class DatabaseService {
         .findAll();
   }
 
-  void _applyLoanTransaction(Loan loan, Transaction transaction) {
-    final amount = transaction.isSplit && transaction.splitDetails.isNotEmpty
-        ? transaction.splitDetails.first.amount
-        : transaction.amount;
-    final type = transaction.transactionType;
-
+  void _applyLoanAmount(Loan loan, double amount, String type) {
     if (type == 'income') {
       if (loan.isLent) {
         // We received money on a lent receivable: reduces remaining balance
@@ -356,12 +368,7 @@ class DatabaseService {
     }
   }
 
-  void _revertLoanTransaction(Loan loan, Transaction transaction) {
-    final amount = transaction.isSplit && transaction.splitDetails.isNotEmpty
-        ? transaction.splitDetails.first.amount
-        : transaction.amount;
-    final type = transaction.transactionType;
-
+  void _revertLoanAmount(Loan loan, double amount, String type) {
     if (type == 'income') {
       if (loan.isLent) {
         // Reverting repayment of a receivable: add it back
@@ -399,6 +406,20 @@ class DatabaseService {
         loan.isCompleted = false;
       }
     }
+  }
+
+  void _applyLoanTransaction(Loan loan, Transaction transaction) {
+    final amount = transaction.isSplit && transaction.splitDetails.isNotEmpty
+        ? transaction.splitDetails.first.amount
+        : transaction.amount;
+    _applyLoanAmount(loan, amount, transaction.transactionType);
+  }
+
+  void _revertLoanTransaction(Loan loan, Transaction transaction) {
+    final amount = transaction.isSplit && transaction.splitDetails.isNotEmpty
+        ? transaction.splitDetails.first.amount
+        : transaction.amount;
+    _revertLoanAmount(loan, amount, transaction.transactionType);
   }
 
   Future<void> saveTransaction(Transaction transaction) async {
@@ -452,61 +473,75 @@ class DatabaseService {
             }
           }
 
-          // Revert old transaction's effect on loan
-          if (oldTx.linkedLoanId != null) {
-            final oldLoan = await isar.loans.get(oldTx.linkedLoanId!);
-            if (oldLoan != null) {
-              if (oldLoan.linkedTransactionId == oldTx.id) {
-                // This transaction created the old loan.
-                final bool isUnlinked = transaction.linkedLoanId != oldTx.linkedLoanId || (oldTx.isSplit && !transaction.isSplit);
-                if (isUnlinked) {
-                  // It was unlinked or is no longer a split transaction.
-                  // Check if there are other transactions linked to this loan.
-                  final linkedTxs = await isar.transactions
-                      .filter()
-                      .linkedLoanIdEqualTo(oldLoan.id)
-                      .findAll();
-                  final otherLinksCount = linkedTxs.where((tx) => tx.id != oldTx.id).length;
-                  if (otherLinksCount == 0) {
-                    // No other transactions are linked. Safe to delete.
-                    await isar.loans.delete(oldLoan.id);
-                  } else {
-                    // Other transactions are linked. Revert this transaction's creation effect,
-                    // clear the creator link, and keep the loan.
-                    final double oldAmt = oldTx.isSplit && oldTx.splitDetails.isNotEmpty
-                        ? oldTx.splitDetails.first.amount
-                        : oldTx.amount;
-                    oldLoan.amount -= oldAmt;
-                    oldLoan.remainingBalance -= oldAmt;
-                    if (oldLoan.amount < 0) oldLoan.amount = 0;
-                    if (oldLoan.remainingBalance < 0) oldLoan.remainingBalance = 0;
-                    oldLoan.linkedTransactionId = null; // Clear the creation link
-                    oldLoan.isCompleted = oldLoan.remainingBalance == 0;
-                    await isar.loans.put(oldLoan);
-                  }
-                  if (transaction.linkedLoanId == oldTx.linkedLoanId) {
-                    transaction.linkedLoanId = null; // Clear link on transaction
-                  }
-                } else {
-                  // It's still linked, so adjust its original amount and remaining balance.
-                  final double oldAmt = oldTx.isSplit && oldTx.splitDetails.isNotEmpty
-                      ? oldTx.splitDetails.first.amount
-                      : oldTx.amount;
-                  final double newAmt = transaction.isSplit && transaction.splitDetails.isNotEmpty
-                      ? transaction.splitDetails.first.amount
-                      : transaction.amount;
-                  final double delta = newAmt - oldAmt;
-                  oldLoan.amount = newAmt;
-                  oldLoan.remainingBalance += delta;
-                  if (oldLoan.remainingBalance < 0) oldLoan.remainingBalance = 0;
-                  oldLoan.isCompleted = oldLoan.remainingBalance == 0;
-                  await isar.loans.put(oldLoan);
-                }
+          // Revert old transaction's effect on loans
+          // 1. Revert loans created by oldTx
+          final createdLoans = await isar.loans.filter().linkedTransactionIdEqualTo(oldTx.id).findAll();
+          for (final createdLoan in createdLoans) {
+            // Is this friend still in the new splits?
+            final newDetail = (transaction.isSplit && !transaction.isDeleted)
+                ? transaction.splitDetails.firstWhere(
+                    (d) => d.friendName?.trim().toLowerCase() == createdLoan.contactName.trim().toLowerCase(),
+                    orElse: () => TransactionSplitDetail()..amount = -1.0)
+                : (TransactionSplitDetail()..amount = -1.0);
+
+            if (newDetail.amount >= 0) {
+              // Friend still exists in new splits. Adjust the loan.
+              final oldDetail = oldTx.isSplit
+                  ? oldTx.splitDetails.firstWhere(
+                      (d) => d.friendName?.trim().toLowerCase() == createdLoan.contactName.trim().toLowerCase(),
+                      orElse: () => TransactionSplitDetail())
+                  : TransactionSplitDetail();
+              final double oldAmt = oldDetail.amount > 0 ? oldDetail.amount : oldTx.amount;
+              final double newAmt = newDetail.amount;
+              final double delta = newAmt - oldAmt;
+
+              createdLoan.amount = newAmt;
+              createdLoan.remainingBalance += delta;
+              if (createdLoan.remainingBalance < 0) createdLoan.remainingBalance = 0;
+              createdLoan.isCompleted = createdLoan.remainingBalance == 0;
+              await isar.loans.put(createdLoan);
+            } else {
+              // Friend removed or split disabled. Delete or clear link.
+              final otherLinks = await isar.transactions.filter().linkedLoanIdEqualTo(createdLoan.id).findAll();
+              final otherLinksCount = otherLinks.where((tx) => tx.id != oldTx.id).length;
+              if (otherLinksCount == 0) {
+                await isar.loans.delete(createdLoan.id);
               } else {
-                // It was a payment transaction. Revert the old payment.
-                _revertLoanTransaction(oldLoan, oldTx);
-                await isar.loans.put(oldLoan);
+                final oldDetail = oldTx.isSplit
+                    ? oldTx.splitDetails.firstWhere(
+                        (d) => d.friendName?.trim().toLowerCase() == createdLoan.contactName.trim().toLowerCase(),
+                        orElse: () => TransactionSplitDetail())
+                    : TransactionSplitDetail();
+                final double oldAmt = oldDetail.amount > 0 ? oldDetail.amount : oldTx.amount;
+                createdLoan.amount -= oldAmt;
+                createdLoan.remainingBalance -= oldAmt;
+                if (createdLoan.amount < 0) createdLoan.amount = 0;
+                if (createdLoan.remainingBalance < 0) createdLoan.remainingBalance = 0;
+                createdLoan.linkedTransactionId = null;
+                createdLoan.isCompleted = createdLoan.remainingBalance == 0;
+                await isar.loans.put(createdLoan);
               }
+            }
+          }
+
+          // 2. Revert loans where oldTx was applied as a payment
+          if (oldTx.isSplit) {
+            for (final detail in oldTx.splitDetails) {
+              if (detail.friendName != null && detail.friendName!.isNotEmpty) {
+                final loans = await isar.loans.filter().contactNameEqualTo(detail.friendName!).findAll();
+                for (final loan in loans) {
+                  if (loan.linkedTransactionId != oldTx.id) {
+                    _revertLoanAmount(loan, detail.amount, oldTx.transactionType);
+                    await isar.loans.put(loan);
+                  }
+                }
+              }
+            }
+          } else if (oldTx.linkedLoanId != null) {
+            final oldLoan = await isar.loans.get(oldTx.linkedLoanId!);
+            if (oldLoan != null && oldLoan.linkedTransactionId != oldTx.id) {
+              _revertLoanAmount(oldLoan, oldTx.amount, oldTx.transactionType);
+              await isar.loans.put(oldLoan);
             }
           }
         }
@@ -563,18 +598,65 @@ class DatabaseService {
       }
 
       // Adjust/Apply to linked loan
-      if (transaction.linkedLoanId != null && !transaction.isDeleted) {
-        final loan = await isar.loans.get(transaction.linkedLoanId!);
-        if (loan != null) {
-          if (loan.linkedTransactionId == -1) {
-            // It was newly created by this transaction. Assign the bidirectional link!
-            loan.linkedTransactionId = transaction.id;
-            await isar.loans.put(loan);
-          } else if (loan.linkedTransactionId != transaction.id) {
-            // It is an existing loan, and this transaction is a payment towards it.
-            // Apply the new payment transaction!
-            _applyLoanTransaction(loan, transaction);
-            await isar.loans.put(loan);
+      if (!transaction.isDeleted) {
+        if (transaction.isSplit) {
+          for (final detail in transaction.splitDetails) {
+            if (detail.friendName != null && detail.friendName!.isNotEmpty) {
+              // Does this transaction already have a created loan for this friend?
+              var loan = await isar.loans
+                  .filter()
+                  .linkedTransactionIdEqualTo(transaction.id)
+                  .contactNameEqualTo(detail.friendName!)
+                  .findFirst();
+
+              if (loan != null) {
+                // Bidirectional link is set
+                if (loan.linkedTransactionId != transaction.id) {
+                  loan.linkedTransactionId = transaction.id;
+                  await isar.loans.put(loan);
+                }
+              } else {
+                // Is there an active loan we should apply to?
+                final activeLoan = await isar.loans
+                    .filter()
+                    .contactNameEqualTo(detail.friendName!)
+                    .isCompletedEqualTo(false)
+                    .findFirst();
+
+                if (activeLoan != null && activeLoan.linkedTransactionId != transaction.id) {
+                  _applyLoanAmount(activeLoan, detail.amount, transaction.transactionType);
+                  await isar.loans.put(activeLoan);
+                } else {
+                  // Create new loan
+                  final newLoan = Loan()
+                    ..contactName = detail.friendName!
+                    ..isLent = true
+                    ..amount = detail.amount
+                    ..remainingBalance = detail.amount
+                    ..startDate = transaction.timestamp
+                    ..interestRate = 0.0
+                    ..compoundInterval = 'none'
+                    ..emiAmount = 0.0
+                    ..isCompleted = false
+                    ..linkedTransactionId = transaction.id;
+                  await isar.loans.put(newLoan);
+                }
+              }
+            }
+          }
+        } else if (transaction.linkedLoanId != null) {
+          final loan = await isar.loans.get(transaction.linkedLoanId!);
+          if (loan != null) {
+            if (loan.linkedTransactionId == -1) {
+              // It was newly created by this transaction. Assign the bidirectional link!
+              loan.linkedTransactionId = transaction.id;
+              await isar.loans.put(loan);
+            } else if (loan.linkedTransactionId != transaction.id) {
+              // It is an existing loan, and this transaction is a payment towards it.
+              // Apply the new payment transaction!
+              _applyLoanAmount(loan, transaction.amount, transaction.transactionType);
+              await isar.loans.put(loan);
+            }
           }
         }
       }
@@ -592,37 +674,34 @@ class DatabaseService {
         transaction.deletedAt = DateTime.now();
         deletedTx = transaction;
 
-        // Handle linked loan
-        if (transaction.linkedLoanId != null) {
-          final loan = await isar.loans.get(transaction.linkedLoanId!);
-          if (loan != null) {
-            if (loan.linkedTransactionId == id) {
-              // The loan was created by this transaction, so delete it.
-              await isar.loans.delete(loan.id);
-              print(
-                'DEBUG: softDeleteTransaction - deleted linked loan ID: ${transaction.linkedLoanId} (created by transaction)',
-              );
-            } else {
-              // Just a payment transaction. Revert it.
-              _revertLoanTransaction(loan, transaction);
-              await isar.loans.put(loan);
-              print(
-                'DEBUG: softDeleteTransaction - reverted payment from loan ID: ${transaction.linkedLoanId}',
-              );
-            }
-          }
+        // 1. Delete loans created by this transaction
+        final createdLoans = await isar.loans.filter().linkedTransactionIdEqualTo(id).findAll();
+        for (final loan in createdLoans) {
+          await isar.loans.delete(loan.id);
+          print('DEBUG: softDeleteTransaction - deleted loan ID ${loan.id} created by transaction ID $id');
         }
 
-        // Also find and delete any other loans where linkedTransactionId == transaction.id
-        final linkedLoans = await isar.loans
-            .filter()
-            .linkedTransactionIdEqualTo(id)
-            .findAll();
-        for (final loan in linkedLoans) {
-          await isar.loans.delete(loan.id);
-          print(
-            'DEBUG: softDeleteTransaction - deleted loan ID ${loan.id} linked via transaction ID $id',
-          );
+        // 2. Revert loans where this transaction was applied as a payment/repayment
+        if (transaction.isSplit) {
+          for (final detail in transaction.splitDetails) {
+            if (detail.friendName != null && detail.friendName!.isNotEmpty) {
+              final loans = await isar.loans.filter().contactNameEqualTo(detail.friendName!).findAll();
+              for (final loan in loans) {
+                if (loan.linkedTransactionId != transaction.id) {
+                  _revertLoanAmount(loan, detail.amount, transaction.transactionType);
+                  await isar.loans.put(loan);
+                  print('DEBUG: softDeleteTransaction - reverted split portion payment of ${detail.amount} from loan ID ${loan.id}');
+                }
+              }
+            }
+          }
+        } else if (transaction.linkedLoanId != null) {
+          final loan = await isar.loans.get(transaction.linkedLoanId!);
+          if (loan != null && loan.linkedTransactionId != id) {
+            _revertLoanAmount(loan, transaction.amount, transaction.transactionType);
+            await isar.loans.put(loan);
+            print('DEBUG: softDeleteTransaction - reverted payment of ${transaction.amount} from loan ID ${transaction.linkedLoanId}');
+          }
         }
 
         await isar.transactions.put(transaction);
@@ -800,21 +879,43 @@ class DatabaseService {
         }
 
         // Restore linked loan
-        if (transaction.linkedLoanId != null) {
+        if (transaction.isSplit) {
+          for (final detail in transaction.splitDetails) {
+            if (detail.friendName != null && detail.friendName!.isNotEmpty) {
+              final activeLoan = await isar.loans
+                  .filter()
+                  .contactNameEqualTo(detail.friendName!)
+                  .isCompletedEqualTo(false)
+                  .findFirst();
+
+              if (activeLoan != null && activeLoan.linkedTransactionId != transaction.id) {
+                _applyLoanAmount(activeLoan, detail.amount, transaction.transactionType);
+                await isar.loans.put(activeLoan);
+                print('DEBUG: restoreTransaction - re-applied payment of ${detail.amount} to active loan ID: ${activeLoan.id}');
+              } else {
+                final loan = Loan()
+                  ..contactName = detail.friendName!
+                  ..isLent = true
+                  ..amount = detail.amount
+                  ..remainingBalance = detail.amount
+                  ..startDate = transaction.timestamp
+                  ..linkedTransactionId = transaction.id
+                  ..isCompleted = false;
+                await isar.loans.put(loan);
+                print('DEBUG: restoreTransaction - recreated split loan for ${detail.friendName}');
+              }
+            }
+          }
+        } else if (transaction.linkedLoanId != null) {
           var loan = await isar.loans.get(transaction.linkedLoanId!);
           if (loan == null) {
             // Recreate the loan since it was deleted when the transaction was deleted!
-            final isSplit = transaction.isSplit && transaction.splitDetails.isNotEmpty;
-            final String contact = isSplit ? (transaction.splitDetails.first.friendName ?? 'Split Friend') : transaction.description;
-            final double amount = isSplit ? transaction.splitDetails.first.amount : transaction.amount;
-            final bool isLent = (transaction.transactionType == 'expense' || transaction.transactionType == 'transfer');
-
             loan = Loan()
               ..id = transaction.linkedLoanId! // preserve the old ID so other repayments can link back to it!
-              ..contactName = contact
-              ..isLent = isLent
-              ..amount = amount
-              ..remainingBalance = amount
+              ..contactName = transaction.description
+              ..isLent = (transaction.transactionType == 'expense' || transaction.transactionType == 'transfer')
+              ..amount = transaction.amount
+              ..remainingBalance = transaction.amount
               ..startDate = transaction.timestamp
               ..linkedTransactionId = transaction.id
               ..isCompleted = false;

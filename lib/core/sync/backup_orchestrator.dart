@@ -28,8 +28,6 @@ class BackupOrchestrator {
   ) async {
     // 1. Google Drive appData backup
     try {
-      final googleAccounts = await driveBackup.syncOnStartup(dbService).catchError((_) => false);
-      // Wait, syncOnStartup is a check, but we can call backupToCloud directly:
       debugPrint('BackupOrchestrator: Initiating Google Drive backup...');
       final driveError = await driveBackup.backupToCloud(dbService);
       if (driveError != null) {

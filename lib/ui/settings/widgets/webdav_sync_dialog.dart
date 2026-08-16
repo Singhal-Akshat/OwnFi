@@ -259,6 +259,14 @@ class _WebDavSyncDialogState extends ConsumerState<WebDavSyncDialog> {
                             return;
                           }
 
+                          // Capture Riverpod dependencies before popping dialog
+                          final syncService = ref.read(syncServiceProvider);
+                          final txNotifier = ref.read(transactionsProvider.notifier);
+                          final cardNotifier = ref.read(creditCardsProvider.notifier);
+                          final bankNotifier = ref.read(bankAccountsProvider.notifier);
+                          final loanNotifier = ref.read(loansProvider.notifier);
+                          final holdingNotifier = ref.read(holdingsProvider.notifier);
+
                           Navigator.pop(context); // close config dialog
 
                           // Show progress loader
@@ -273,14 +281,14 @@ class _WebDavSyncDialogState extends ConsumerState<WebDavSyncDialog> {
                           );
 
                           try {
-                            await ref.read(syncServiceProvider).restoreBackup();
+                            await syncService.restoreBackup();
 
-                            // Reload all providers
-                            await ref.read(transactionsProvider.notifier).loadTransactions();
-                            await ref.read(creditCardsProvider.notifier).loadCreditCards();
-                            await ref.read(bankAccountsProvider.notifier).loadBankAccounts();
-                            await ref.read(loansProvider.notifier).loadLoans();
-                            await ref.read(holdingsProvider.notifier).loadHoldings();
+                            // Reload all providers using captured notifiers
+                            await txNotifier.loadTransactions();
+                            await cardNotifier.loadCreditCards();
+                            await bankNotifier.loadBankAccounts();
+                            await loanNotifier.loadLoans();
+                            await holdingNotifier.loadHoldings();
 
                             if (context.mounted) {
                               Navigator.pop(context); // close loader

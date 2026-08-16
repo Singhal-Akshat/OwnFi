@@ -235,19 +235,23 @@ class _GoogleAccountsDialogState extends ConsumerState<GoogleAccountsDialog> {
                                 color: AppColors.neonPurple,
                               ),
                               onPressed: () async {
-                                final error = await ref
-                                    .read(driveBackupServiceProvider)
-                                    .restoreFromCloud(
-                                      ref.read(databaseServiceProvider),
-                                    );
+                                final driveBackup = ref.read(driveBackupServiceProvider);
+                                final dbService = ref.read(databaseServiceProvider);
+                                final txNotifier = ref.read(transactionsProvider.notifier);
+                                final cardNotifier = ref.read(creditCardsProvider.notifier);
+                                final bankNotifier = ref.read(bankAccountsProvider.notifier);
+                                final loanNotifier = ref.read(loansProvider.notifier);
+                                final holdingNotifier = ref.read(holdingsProvider.notifier);
+
+                                final error = await driveBackup.restoreFromCloud(dbService);
                                 if (error == null) {
-                                  ref.read(transactionsProvider.notifier).loadTransactions();
-                                  ref.read(creditCardsProvider.notifier).loadCreditCards();
-                                  ref.read(bankAccountsProvider.notifier).loadBankAccounts();
-                                  ref.read(loansProvider.notifier).loadLoans();
-                                  ref.read(holdingsProvider.notifier).loadHoldings();
+                                  txNotifier.loadTransactions();
+                                  cardNotifier.loadCreditCards();
+                                  bankNotifier.loadBankAccounts();
+                                  loanNotifier.loadLoans();
+                                  holdingNotifier.loadHoldings();
                                 }
-                                if (mounted) {
+                                if (context.mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
                                       content: Text(

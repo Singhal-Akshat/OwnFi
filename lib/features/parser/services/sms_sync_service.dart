@@ -39,10 +39,28 @@ class SmsSyncService {
 
     DateTime? lastSyncTime;
     if (customStart == null || customEnd == null) {
-      // 2. Fetch last sync timestamp
+      // 2. Fetch last transaction of source 'sms' as default starting point
+      final lastSmsTx = await _dbService.isar.transactions
+          .filter()
+          .sourceEqualTo('sms')
+          .and()
+          .isDeletedEqualTo(false)
+          .sortByTimestampDesc()
+          .findFirst();
+      final DateTime? lastTxDate = lastSmsTx?.timestamp;
+
+      // 3. Fetch last sync timestamp
       final lastSyncStr = await _storage.read(key: 'last_sms_sync_time');
-      if (lastSyncStr != null) {
-        lastSyncTime = DateTime.parse(lastSyncStr);
+      final DateTime? storedLastSync = lastSyncStr != null ? DateTime.parse(lastSyncStr) : null;
+
+      if (lastTxDate != null) {
+        if (storedLastSync != null && storedLastSync.isBefore(lastTxDate)) {
+          lastSyncTime = storedLastSync;
+        } else {
+          lastSyncTime = lastTxDate;
+        }
+      } else if (storedLastSync != null) {
+        lastSyncTime = storedLastSync;
       } else {
         // Calculate dynamic lookback time based on user settings
         String? lookbackValueStr = await _storage.read(key: 'settings_sms_lookback_value');
@@ -282,8 +300,9 @@ class SmsSyncService {
       }
     }
 
-    final customStartStr = await _storage.read(key: 'settings_sync_start_date');
-    final customEndStr = await _storage.read(key: 'settings_sync_end_date');
+    // If since is provided (app opened normally), bypass the custom lookup window
+    final customStartStr = since != null ? null : await _storage.read(key: 'settings_sync_start_date');
+    final customEndStr = since != null ? null : await _storage.read(key: 'settings_sync_end_date');
     DateTime? customStart;
     DateTime? customEnd;
     if (customStartStr != null && customEndStr != null) {
@@ -308,7 +327,23 @@ class SmsSyncService {
         lastSyncTime = since;
       }
     } else if (customStart == null || customEnd == null) {
-      if (storedLastSync != null) {
+      // Find latest SMS transaction in DB as default starting point
+      final lastSmsTx = await _dbService.isar.transactions
+          .filter()
+          .sourceEqualTo('sms')
+          .and()
+          .isDeletedEqualTo(false)
+          .sortByTimestampDesc()
+          .findFirst();
+      final DateTime? lastTxDate = lastSmsTx?.timestamp;
+
+      if (lastTxDate != null) {
+        if (storedLastSync != null && storedLastSync.isBefore(lastTxDate)) {
+          lastSyncTime = storedLastSync;
+        } else {
+          lastSyncTime = lastTxDate;
+        }
+      } else if (storedLastSync != null) {
         lastSyncTime = storedLastSync;
       } else {
         final lookbackValueStr = await _storage.read(key: 'settings_sms_lookback_value');

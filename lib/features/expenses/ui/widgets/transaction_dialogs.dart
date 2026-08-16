@@ -18,6 +18,23 @@ import '../../../../ui/settings/widgets/bank_account_card.dart';
 
 import '../../../../core/utils/calculator_parser.dart';
 
+class SplitPersonDraft {
+  int? selectedLoanId;
+  final friendController = TextEditingController();
+  final amountController = TextEditingController();
+
+  SplitPersonDraft({int? loanId, String name = '', String amount = ''}) {
+    selectedLoanId = loanId;
+    friendController.text = name;
+    amountController.text = amount;
+  }
+
+  void dispose() {
+    friendController.dispose();
+    amountController.dispose();
+  }
+}
+
 class TransactionFormController {
   final amountController = TextEditingController();
   final descriptionController = TextEditingController();
@@ -35,9 +52,7 @@ class TransactionFormController {
 
   // Split details
   bool isSplit = false;
-  int? selectedSplitLoanId;
-  final splitFriendController = TextEditingController();
-  final splitAmountController = TextEditingController();
+  List<SplitPersonDraft> splitPeople = [SplitPersonDraft()];
 
   // Investment details
   bool isCreatingNewInvestment = false;
@@ -50,8 +65,9 @@ class TransactionFormController {
     descriptionController.dispose();
     paybackContactController.dispose();
     newInvestmentNameController.dispose();
-    splitFriendController.dispose();
-    splitAmountController.dispose();
+    for (final p in splitPeople) {
+      p.dispose();
+    }
   }
 
   void reset({
@@ -75,9 +91,10 @@ class TransactionFormController {
     paybackDate = DateTime.now().add(const Duration(days: 30));
     selectedDebtId = null;
     isSplit = false;
-    selectedSplitLoanId = null;
-    splitFriendController.clear();
-    splitAmountController.clear();
+    for (final p in splitPeople) {
+      p.dispose();
+    }
+    splitPeople = [SplitPersonDraft()];
     isCreatingNewInvestment = false;
     selectedInvestmentName = '';
     newInvestmentNameController.clear();
@@ -211,40 +228,24 @@ class TransactionFormController {
 
     // Handle Split Expenses
     if ((selectedType == 'expense' || selectedType == 'transfer') && isSplit) {
-      final friend = splitFriendController.text.trim();
-      final splitAmount = CalculatorParser.evaluate(splitAmountController.text) ?? 
-          double.tryParse(splitAmountController.text) ?? 0.0;
-      if (splitAmount > 0) {
-        tx.isSplit = true;
-        tx.splitDetails = [
-          TransactionSplitDetail()
-            ..friendName = friend.isNotEmpty ? friend : 'Friend'
-            ..amount = splitAmount
-            ..category = category
-            ..description = desc
-        ];
-
-        if (selectedSplitLoanId != null) {
-          tx.linkedLoanId = selectedSplitLoanId;
-        } else if (friend.isNotEmpty) {
-          final loan = Loan()
-            ..contactName = friend
-            ..isLent = true
-            ..amount = splitAmount
-            ..remainingBalance = splitAmount
-            ..startDate = timestamp
-            ..interestRate = 0.0
-            ..compoundInterval = 'none'
-            ..emiAmount = 0.0
-            ..isCompleted = false
-            ..linkedTransactionId = -1; // Sentinel
-          final savedId = await ref.read(loansProvider.notifier).addLoan(loan);
-          tx.linkedLoanId = savedId;
+      tx.isSplit = true;
+      final List<TransactionSplitDetail> details = [];
+      for (final p in splitPeople) {
+        final friend = p.friendController.text.trim();
+        final splitAmount = CalculatorParser.evaluate(p.amountController.text) ?? 
+            double.tryParse(p.amountController.text) ?? 0.0;
+        if (splitAmount > 0 && friend.isNotEmpty) {
+          details.add(
+            TransactionSplitDetail()
+              ..friendName = friend
+              ..amount = splitAmount
+              ..category = category
+              ..description = desc
+          );
         }
-      } else {
-        tx.isSplit = false;
-        tx.splitDetails = [];
       }
+      tx.splitDetails = details;
+      tx.linkedLoanId = null;
     } else {
       tx.isSplit = false;
       tx.splitDetails = [];
@@ -346,6 +347,253 @@ class TransactionFormFields extends ConsumerWidget {
     }
     return 'Invalid expression';
   }
+
+  void _showInteractiveCalculator(
+    BuildContext context,
+    TextEditingController targetController, {
+    String? defaultValue,
+    VoidCallback? onCompleted,
+  }) {
+    String input = targetController.text.trim();
+    if (input.isEmpty || input == '0') {
+      input = defaultValue ?? '0';
+    }
+
+    showDialog(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setState) {
+            final preview = CalculatorParser.evaluate(input)?.toStringAsFixed(0) ?? '';
+
+            void append(String char) {
+              setState(() {
+                if (input == '0' && !'+-*/.'.contains(char)) {
+                  input = char;
+                } else {
+                  input += char;
+                }
+              });
+            }
+
+            void backspace() {
+              setState(() {
+                if (input.isNotEmpty) {
+                  input = input.substring(0, input.length - 1);
+                }
+                if (input.isEmpty) {
+                  input = '0';
+                }
+              });
+            }
+
+            void clear() {
+              setState(() {
+                input = '0';
+              });
+            }
+
+            void evaluate() {
+              final val = CalculatorParser.evaluate(input);
+              if (val != null) {
+                setState(() {
+                  input = val.toStringAsFixed(0);
+                });
+              }
+            }
+
+            Widget buildButton(String label, {Color? color, VoidCallback? onTap}) {
+              return Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: onTap ?? () => append(label),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.03),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.white.withOpacity(0.05)),
+                    ),
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: color ?? Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            return Dialog(
+              backgroundColor: Colors.transparent,
+              child: GlassBlur(
+                borderRadius: 20,
+                child: Container(
+                  width: 300,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.obsidianSurface.withOpacity(0.85),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: AppColors.glassBorder),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Split Calculator',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.neonTeal,
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            onPressed: () => Navigator.pop(context),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.3),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.glassBorder),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              reverse: true,
+                              child: Text(
+                                input,
+                                style: const TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              preview.isNotEmpty ? '= ₹$preview' : '',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: AppColors.neonEmerald,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      GridView.count(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        crossAxisCount: 4,
+                        mainAxisSpacing: 6,
+                        crossAxisSpacing: 6,
+                        childAspectRatio: 1.2,
+                        children: [
+                          buildButton('C', color: Colors.redAccent, onTap: clear),
+                          buildButton('⌫', color: Colors.orangeAccent, onTap: backspace),
+                          buildButton('/', color: AppColors.neonTeal),
+                          buildButton('*', color: AppColors.neonTeal),
+
+                          buildButton('7'),
+                          buildButton('8'),
+                          buildButton('9'),
+                          buildButton('-', color: AppColors.neonTeal),
+
+                          buildButton('4'),
+                          buildButton('5'),
+                          buildButton('6'),
+                          buildButton('+', color: AppColors.neonTeal),
+
+                          buildButton('1'),
+                          buildButton('2'),
+                          buildButton('3'),
+                          buildButton('=', color: AppColors.neonEmerald, onTap: evaluate),
+
+                          buildButton('0'),
+                          buildButton('.'),
+                          Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              onTap: () => Navigator.pop(context),
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.05),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: Colors.white.withOpacity(0.05)),
+                                ),
+                                child: const Text(
+                                  'Exit',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white70,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              onTap: () {
+                                final finalVal = CalculatorParser.evaluate(input) ??
+                                    double.tryParse(input) ??
+                                    0.0;
+                                targetController.text = finalVal.toStringAsFixed(0);
+                                if (onCompleted != null) onCompleted();
+                                Navigator.pop(context);
+                              },
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                alignment: Alignment.center,
+                                decoration: const BoxDecoration(
+                                  color: AppColors.neonEmerald,
+                                  borderRadius: BorderRadius.all(Radius.circular(12)),
+                                ),
+                                child: const Text(
+                                  'Done',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.black,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   final VoidCallback onStateChanged;
   final List<String> expenseCategories;
   final List<String> incomeCategories;
@@ -553,8 +801,11 @@ class TransactionFormFields extends ConsumerWidget {
                 prefixText: '₹ ',
                 helperText: _getExpressionPreview(controller.amountController.text),
                 border: const OutlineInputBorder(),
-                suffixIcon: controller.selectedReceiptPath != null
-                    ? IconButton(
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (controller.selectedReceiptPath != null)
+                      IconButton(
                         icon: const Icon(Icons.auto_awesome_rounded, color: AppColors.neonTeal, size: 18),
                         tooltip: 'Scan receipt with OCR',
                         onPressed: () async {
@@ -566,8 +817,16 @@ class TransactionFormFields extends ConsumerWidget {
                             onStateChanged();
                           }
                         },
-                      )
-                    : null,
+                      ),
+                    IconButton(
+                      icon: const Icon(Icons.calculate_rounded, color: AppColors.neonTeal, size: 18),
+                      tooltip: 'Calculator',
+                      onPressed: () {
+                        _showInteractiveCalculator(context, controller.amountController, onCompleted: onStateChanged);
+                      },
+                    ),
+                  ],
+                ),
               ),
               keyboardType: TextInputType.text,
               onChanged: (val) {
@@ -963,74 +1222,242 @@ class TransactionFormFields extends ConsumerWidget {
               ),
               if (controller.isSplit) ...[
                 const SizedBox(height: 8),
-                DropdownButtonFormField<int?>(
-                  value: controller.selectedSplitLoanId,
-                  decoration: const InputDecoration(
-                    labelText: 'Link to existing friend ledger?',
-                    border: OutlineInputBorder(),
-                  ),
-                  dropdownColor: AppColors.obsidianSurface,
-                  isExpanded: true,
-                  items: () {
-                    final items = [
-                      const DropdownMenuItem<int?>(
-                        value: null,
-                        child: Text('Create New Ledger Entry...'),
+                // Split Calculator Summary & Actions
+                Builder(
+                  builder: (context) {
+                    final totalAmount = CalculatorParser.evaluate(controller.amountController.text) ??
+                        double.tryParse(controller.amountController.text) ??
+                        0.0;
+                    double friendsSum = 0.0;
+                    for (final p in controller.splitPeople) {
+                      friendsSum += CalculatorParser.evaluate(p.amountController.text) ??
+                          double.tryParse(p.amountController.text) ??
+                          0.0;
+                    }
+                    final userShare = totalAmount - friendsSum;
+
+                    return Container(
+                      padding: const EdgeInsets.all(12),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: AppColors.neonTeal.withOpacity(0.05),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppColors.neonTeal.withOpacity(0.15)),
                       ),
-                      ...activeLoans
-                          .where((l) => !l.isCompleted)
-                          .map((l) => DropdownMenuItem<int?>(
-                                value: l.id,
-                                child: Text(l.isLent
-                                    ? '${l.contactName} (Owed: ₹${l.remainingBalance.toStringAsFixed(0)})'
-                                    : '${l.contactName} (Owed: -₹${l.remainingBalance.toStringAsFixed(0)})'),
-                              )),
-                    ];
-                    if (controller.selectedSplitLoanId != null && !items.any((item) => item.value == controller.selectedSplitLoanId)) {
-                      try {
-                        final l = activeLoans.firstWhere((loan) => loan.id == controller.selectedSplitLoanId);
-                        items.add(DropdownMenuItem<int?>(
-                          value: l.id,
-                          child: Text(l.isLent
-                              ? '${l.contactName} (Owed: ₹${l.remainingBalance.toStringAsFixed(0)})'
-                              : '${l.contactName} (Owed: -₹${l.remainingBalance.toStringAsFixed(0)})'),
-                        ));
-                      } catch (_) {}
-                    }
-                    return items;
-                  }(),
-                  onChanged: (val) {
-                    controller.selectedSplitLoanId = val;
-                    if (val != null) {
-                      final chosen = activeLoans.firstWhere((l) => l.id == val);
-                      controller.splitFriendController.text = chosen.contactName;
-                    } else {
-                      controller.splitFriendController.clear();
-                    }
-                    onStateChanged();
+                      child: Column(
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Split Summary',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.neonTeal,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Total: ₹${totalAmount.toStringAsFixed(0)} | Friends: ₹${friendsSum.toStringAsFixed(0)}',
+                                    style: const TextStyle(fontSize: 10, color: AppColors.textSecondary),
+                                  ),
+                                ],
+                              ),
+                              TextButton.icon(
+                                onPressed: () {
+                                  if (totalAmount > 0) {
+                                    final count = controller.splitPeople.length + 1;
+                                    final share = totalAmount / count;
+                                    final shareText = share.toStringAsFixed(0);
+                                    for (final p in controller.splitPeople) {
+                                      p.amountController.text = shareText;
+                                    }
+                                    onStateChanged();
+                                  }
+                                },
+                                icon: const Icon(Icons.calculate_rounded, size: 14, color: AppColors.neonTeal),
+                                label: const Text(
+                                  'Split Equally',
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.neonTeal),
+                                ),
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Divider(color: AppColors.glassBorder, height: 16),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Your Share:',
+                                style: TextStyle(fontSize: 11, color: Colors.white70),
+                              ),
+                              Text(
+                                '₹${userShare.toStringAsFixed(0)}',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: userShare < 0
+                                      ? Colors.redAccent
+                                      : AppColors.neonEmerald,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
                   },
                 ),
-                if (controller.selectedSplitLoanId == null) ...[
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: controller.splitFriendController,
-                    decoration: const InputDecoration(
-                      labelText: 'Friend Name',
-                      border: OutlineInputBorder(),
+                ...List.generate(controller.splitPeople.length, (index) {
+                  final person = controller.splitPeople[index];
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.02),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.glassBorder),
                     ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Person ${index + 1}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.neonTeal,
+                              ),
+                            ),
+                            if (controller.splitPeople.length > 1)
+                              IconButton(
+                                icon: const Icon(Icons.delete_rounded, color: Colors.redAccent, size: 18),
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                                onPressed: () {
+                                  controller.splitPeople.removeAt(index);
+                                  person.dispose();
+                                  onStateChanged();
+                                },
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        DropdownButtonFormField<int?>(
+                          value: person.selectedLoanId,
+                          decoration: const InputDecoration(
+                            labelText: 'Link to existing friend ledger?',
+                            border: OutlineInputBorder(),
+                          ),
+                          dropdownColor: AppColors.obsidianSurface,
+                          isExpanded: true,
+                          items: () {
+                            final items = [
+                              const DropdownMenuItem<int?>(
+                                value: null,
+                                child: Text('Create New Ledger Entry...'),
+                              ),
+                              ...activeLoans
+                                  .where((l) => !l.isCompleted)
+                                  .map((l) => DropdownMenuItem<int?>(
+                                        value: l.id,
+                                        child: Text(l.isLent
+                                            ? '${l.contactName} (Owed: ₹${l.remainingBalance.toStringAsFixed(0)})'
+                                            : '${l.contactName} (Owed: -₹${l.remainingBalance.toStringAsFixed(0)})'),
+                                      )),
+                            ];
+                            if (person.selectedLoanId != null && !items.any((item) => item.value == person.selectedLoanId)) {
+                              try {
+                                final l = activeLoans.firstWhere((loan) => loan.id == person.selectedLoanId);
+                                items.add(DropdownMenuItem<int?>(
+                                  value: l.id,
+                                  child: Text(l.isLent
+                                      ? '${l.contactName} (Owed: ₹${l.remainingBalance.toStringAsFixed(0)})'
+                                      : '${l.contactName} (Owed: -₹${l.remainingBalance.toStringAsFixed(0)})'),
+                                ));
+                              } catch (_) {}
+                            }
+                            return items;
+                          }(),
+                          onChanged: (val) {
+                            person.selectedLoanId = val;
+                            if (val != null) {
+                              final chosen = activeLoans.firstWhere((l) => l.id == val);
+                              person.friendController.text = chosen.contactName;
+                            } else {
+                              person.friendController.clear();
+                            }
+                            onStateChanged();
+                          },
+                        ),
+                        if (person.selectedLoanId == null) ...[
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: person.friendController,
+                            decoration: const InputDecoration(
+                              labelText: 'Friend Name',
+                              border: OutlineInputBorder(),
+                            ),
+                            onChanged: (_) => onStateChanged(),
+                          ),
+                        ],
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: person.amountController,
+                          decoration: InputDecoration(
+                            labelText: 'Owed Amount',
+                            prefixText: '₹ ',
+                            helperText: _getExpressionPreview(person.amountController.text),
+                            border: const OutlineInputBorder(),
+                            suffixIcon: IconButton(
+                              icon: const Icon(Icons.calculate_rounded, color: AppColors.neonTeal, size: 18),
+                              tooltip: 'Calculator',
+                              onPressed: () {
+                                final totalAmount = CalculatorParser.evaluate(controller.amountController.text) ??
+                                    double.tryParse(controller.amountController.text) ??
+                                    0.0;
+                                final defaultValue = totalAmount > 0 ? totalAmount.toStringAsFixed(0) : '0';
+                                _showInteractiveCalculator(
+                                  context,
+                                  person.amountController,
+                                  defaultValue: defaultValue,
+                                  onCompleted: onStateChanged,
+                                );
+                              },
+                            ),
+                          ),
+                          keyboardType: TextInputType.text,
+                          onChanged: (val) {
+                            onStateChanged();
+                          },
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+                const SizedBox(height: 4),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.neonTeal,
+                    side: const BorderSide(color: AppColors.glassBorder),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
                   ),
-                ],
-                const SizedBox(height: 8),
-                TextField(
-                  controller: controller.splitAmountController,
-                  decoration: InputDecoration(
-                    labelText: 'Owed Amount',
-                    prefixText: '₹ ',
-                    helperText: _getExpressionPreview(controller.splitAmountController.text),
-                    border: const OutlineInputBorder(),
-                  ),
-                  keyboardType: TextInputType.text,
-                  onChanged: (val) {
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('Add Person'),
+                  onPressed: () {
+                    controller.splitPeople.add(SplitPersonDraft());
                     onStateChanged();
                   },
                 ),
@@ -1181,7 +1608,30 @@ Future<void> showTransactionEntryDialog(
     );
 
     // Repopulate loan link
-    if (existingTransaction.linkedLoanId != null) {
+    if (existingTransaction.isSplit) {
+      controller.isSplit = true;
+      for (final p in controller.splitPeople) {
+        p.dispose();
+      }
+      controller.splitPeople = [];
+      final allLoans = ref.read(loansProvider).valueOrNull ?? [];
+      for (final detail in existingTransaction.splitDetails) {
+        final loan = allLoans.firstWhere(
+          (l) => l.contactName.trim().toLowerCase() == detail.friendName?.trim().toLowerCase(),
+          orElse: () => Loan()..id = -1,
+        );
+        controller.splitPeople.add(
+          SplitPersonDraft(
+            loanId: loan.id != -1 ? loan.id : null,
+            name: detail.friendName ?? '',
+            amount: detail.amount.toStringAsFixed(0),
+          ),
+        );
+      }
+      if (controller.splitPeople.isEmpty) {
+        controller.splitPeople.add(SplitPersonDraft());
+      }
+    } else if (existingTransaction.linkedLoanId != null) {
       final allLoans = ref.read(loansProvider).valueOrNull ?? [];
       try {
         final linkedLoan = allLoans.firstWhere((l) => l.id == existingTransaction.linkedLoanId);
@@ -1190,13 +1640,6 @@ Future<void> showTransactionEntryDialog(
           controller.paybackContactController.text = linkedLoan.contactName;
           controller.paybackDate = linkedLoan.paybackDate ?? DateTime.now().add(const Duration(days: 30));
           controller.selectedDebtId = linkedLoan.id;
-        } else if (existingTransaction.isSplit) {
-          controller.isSplit = true;
-          controller.selectedSplitLoanId = linkedLoan.id;
-          controller.splitFriendController.text = linkedLoan.contactName;
-          controller.splitAmountController.text = existingTransaction.splitDetails.isNotEmpty
-              ? existingTransaction.splitDetails.first.amount.toStringAsFixed(0)
-              : '';
         } else {
           controller.selectedDebtId = linkedLoan.id;
         }

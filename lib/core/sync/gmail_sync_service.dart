@@ -23,6 +23,16 @@ class GmailSyncService {
     final List<Transaction> parsedTxs = [];
     final accounts = await _authManager.getLinkedAccounts();
 
+    final isar = dbService.isar;
+    final allNonDeletedTxs = await isar.transactions
+        .filter()
+        .isDeletedEqualTo(false)
+        .findAll();
+    final existingRawMessages = allNonDeletedTxs
+        .map((tx) => tx.rawMessage)
+        .whereType<String>()
+        .toSet();
+
     for (var acc in accounts) {
       try {
         final client = await _authManager.getHttpClient(
@@ -66,13 +76,11 @@ class GmailSyncService {
           query =
               'subject:(Alert OR Transaction OR statement OR e-statement OR UPI OR txn OR debited OR credited) after:${startSeconds - 1} before:${endSeconds + 1}';
         } else {
-          final lastEmailTx = await dbService.isar.transactions
-              .filter()
-              .isDeletedEqualTo(false)
-              .group((q) => q.sourceEqualTo('gmail').or().sourceEqualTo('sms_email'))
-              .sortByTimestampDesc()
-              .findFirst();
-          final lastSyncTime = lastEmailTx?.timestamp ?? DateTime.now().subtract(const Duration(days: 7));
+          final lastEmailTx = allNonDeletedTxs
+              .where((tx) => tx.source == 'gmail' || tx.source == 'sms_email')
+              .toList();
+          lastEmailTx.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+          final lastSyncTime = lastEmailTx.isNotEmpty ? lastEmailTx.first.timestamp : DateTime.now().subtract(const Duration(days: 7));
           final seconds = lastSyncTime.millisecondsSinceEpoch ~/ 1000;
           query =
               'subject:(Alert OR Transaction OR statement OR e-statement OR UPI OR txn OR debited OR credited) after:$seconds';
@@ -129,23 +137,16 @@ class GmailSyncService {
               final bool allowDuplicates = allowDuplicatesStr == 'true';
               bool isDuplicate = false;
               if (!allowDuplicates) {
-                final isar = dbService.isar;
-                final existingExact = await isar.transactions
-                    .filter()
-                    .rawMessageEqualTo(bodyText)
-                    .isDeletedEqualTo(false)
-                    .findFirst();
-                if (existingExact != null) {
+                final bool existingExact = existingRawMessages.contains(bodyText);
+                if (existingExact) {
                   isDuplicate = true;
                 } else {
                   final txDate = tx.timestamp;
                   final startTime = txDate.subtract(const Duration(minutes: 15));
                   final endTime = txDate.add(const Duration(minutes: 15));
-                  final similarTxs = await isar.transactions
-                      .filter()
-                      .timestampBetween(startTime, endTime)
-                      .isDeletedEqualTo(false)
-                      .findAll();
+                  final similarTxs = allNonDeletedTxs.where((stx) => 
+                      stx.timestamp.isAfter(startTime) && 
+                      stx.timestamp.isBefore(endTime));
                   for (final stx in similarTxs) {
                     final diff = (stx.amount - tx.amount).abs();
                     if (diff < 0.01) {
@@ -162,6 +163,10 @@ class GmailSyncService {
               if (!isDuplicate) {
                 await dbService.saveTransaction(tx);
                 parsedTxs.add(tx);
+                allNonDeletedTxs.add(tx);
+                if (tx.rawMessage != null) {
+                  existingRawMessages.add(tx.rawMessage!);
+                }
               }
             }
           }
@@ -302,10 +307,23 @@ class GmailSyncService {
     );
     final prefs = await SharedPreferences.getInstance();
     final skippedList = prefs.getStringList('skipped_sms_messages') ?? [];
+    final regexSkippedList = prefs.getStringList('regex_skipped_messages') ?? [];
+    bool regexSkippedListChanged = false;
+
     final allowDuplicatesStr =
         await _storage.read(key: 'settings_sms_sync_allow_duplicates') ??
         'false';
     final bool allowDuplicates = allowDuplicatesStr == 'true';
+
+    final isar = dbService.isar;
+    final allNonDeletedTxs = await isar.transactions
+        .filter()
+        .isDeletedEqualTo(false)
+        .findAll();
+    final existingRawMessages = allNonDeletedTxs
+        .map((tx) => tx.rawMessage)
+        .whereType<String>()
+        .toSet();
 
     for (var acc in accounts) {
       try {
@@ -326,10 +344,11 @@ class GmailSyncService {
         final gmailApi = gmail.GmailApi(client);
         final lastSyncKey = 'last_gmail_sync_time_${acc.email}';
 
-        final customStartStr = await _storage.read(
+        // If since is provided (app opened normally), bypass the custom lookup window
+        final customStartStr = since != null ? null : await _storage.read(
           key: 'settings_sync_start_date',
         );
-        final customEndStr = await _storage.read(key: 'settings_sync_end_date');
+        final customEndStr = since != null ? null : await _storage.read(key: 'settings_sync_end_date');
 
         String query;
         final bool useCustomRange =
@@ -359,13 +378,11 @@ class GmailSyncService {
           query =
               'subject:(Alert OR Transaction OR transaction OR statement OR e-statement OR UPI OR txn OR debited OR credited) after:${startSeconds - 1} before:${endSeconds + 1}';
         } else {
-          final lastEmailTx = await dbService.isar.transactions
-              .filter()
-              .isDeletedEqualTo(false)
-              .group((q) => q.sourceEqualTo('gmail').or().sourceEqualTo('sms_email'))
-              .sortByTimestampDesc()
-              .findFirst();
-          DateTime lastSyncTime = lastEmailTx?.timestamp ?? DateTime.now().subtract(const Duration(days: 7));
+          final lastEmailTx = allNonDeletedTxs
+              .where((tx) => tx.source == 'gmail' || tx.source == 'sms_email')
+              .toList();
+          lastEmailTx.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+          DateTime lastSyncTime = lastEmailTx.isNotEmpty ? lastEmailTx.first.timestamp : DateTime.now().subtract(const Duration(days: 7));
           if (since != null && since.isBefore(lastSyncTime)) {
             lastSyncTime = since;
           }
@@ -453,14 +470,7 @@ class GmailSyncService {
             continue;
           }
 
-          final isar = dbService.isar;
-          var isAlreadyRecorded =
-              await isar.transactions
-                  .filter()
-                  .rawMessageEqualTo(bodyText)
-                  .isDeletedEqualTo(false)
-                  .findFirst() !=
-              null;
+          var isAlreadyRecorded = existingRawMessages.contains(bodyText);
 
           if (!isAlreadyRecorded) {
             final parsedTx = _parseTransactionFromText(bodyText, msg.internalDate);
@@ -469,11 +479,9 @@ class GmailSyncService {
               final txDate = parsedTx.timestamp;
               final startTime = txDate.subtract(const Duration(minutes: 15));
               final endTime = txDate.add(const Duration(minutes: 15));
-              final similarTxs = await isar.transactions
-                  .filter()
-                  .timestampBetween(startTime, endTime)
-                  .isDeletedEqualTo(false)
-                  .findAll();
+              final similarTxs = allNonDeletedTxs.where((stx) => 
+                  stx.timestamp.isAfter(startTime) && 
+                  stx.timestamp.isBefore(endTime));
               for (final tx in similarTxs) {
                 final diff = (tx.amount - amt).abs();
                 if (diff < 0.01) {
@@ -503,8 +511,6 @@ class GmailSyncService {
           );
 
           if (!isTx) {
-            final regexSkippedList =
-                prefs.getStringList('regex_skipped_messages') ?? [];
             final fromHeader = _getHeader(msg, 'from');
             final msgJson = jsonEncode({
               'body': bodyText,
@@ -519,10 +525,7 @@ class GmailSyncService {
               if (regexSkippedList.length > 200) {
                 regexSkippedList.removeLast();
               }
-              await prefs.setStringList(
-                'regex_skipped_messages',
-                regexSkippedList,
-              );
+              regexSkippedListChanged = true;
             }
           }
 
@@ -539,6 +542,10 @@ class GmailSyncService {
       } catch (e) {
         debugPrint('Gmail Fetch Review error for ${acc.email}: $e');
       }
+    }
+
+    if (regexSkippedListChanged) {
+      await prefs.setStringList('regex_skipped_messages', regexSkippedList);
     }
 
     return results;

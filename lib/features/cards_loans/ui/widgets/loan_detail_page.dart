@@ -4,6 +4,7 @@ import '../../../../core/theme.dart';
 import '../../../../core/providers.dart';
 import '../../../../core/animated_gradient_background.dart';
 import '../../../cards_loans/models/card_loan_models.dart';
+import 'package:my_personal_tracker/features/expenses/models/transaction_model.dart';
 import 'package:my_personal_tracker/features/expenses/ui/widgets/transaction_dialogs.dart';
 
 class LoanDetailPage extends ConsumerWidget {
@@ -187,7 +188,15 @@ class LoanDetailPage extends ConsumerWidget {
                     loading: () => const Center(child: CircularProgressIndicator(color: AppColors.neonPurple)),
                     error: (err, _) => Center(child: Text('Error: $err', style: const TextStyle(color: Colors.redAccent))),
                     data: (allTxs) {
-                      final linked = allTxs.where((t) => t.linkedLoanId == loan.id).toList();
+                      final linked = allTxs.where((t) {
+                        if (t.linkedLoanId == loan.id) return true;
+                        if (t.isSplit) {
+                          return t.splitDetails.any((d) =>
+                              d.friendName?.trim().toLowerCase() ==
+                              loan.contactName.trim().toLowerCase());
+                        }
+                        return false;
+                      }).toList();
                       if (linked.isEmpty) {
                         return const Center(
                           child: Column(
@@ -212,7 +221,19 @@ class LoanDetailPage extends ConsumerWidget {
                       }
 
                       // Summary strip
-                      final totalLinked = linked.fold<double>(0.0, (sum, t) => sum + t.amount);
+                      final totalLinked = linked.fold<double>(0.0, (sum, t) {
+                        double amt = t.amount;
+                        if (t.isSplit) {
+                          final detail = t.splitDetails.firstWhere(
+                            (d) => d.friendName?.trim().toLowerCase() == loan.contactName.trim().toLowerCase(),
+                            orElse: () => TransactionSplitDetail()..amount = -1.0,
+                          );
+                          if (detail.amount >= 0) {
+                            amt = detail.amount;
+                          }
+                        }
+                        return sum + amt;
+                      });
 
                       return Column(
                         children: [
@@ -251,7 +272,20 @@ class LoanDetailPage extends ConsumerWidget {
                                 final tx = linked[index];
                                 final isIncome = tx.transactionType == 'income';
                                 final amtColor = isIncome ? AppColors.neonEmerald : Colors.redAccent;
-                                final amtStr = '${isIncome ? '+' : '-'}₹${tx.amount.toStringAsFixed(0)}';
+                                
+                                double displayAmount = tx.amount;
+                                bool hasSplitForThisLoan = false;
+                                if (tx.isSplit) {
+                                  final detail = tx.splitDetails.firstWhere(
+                                    (d) => d.friendName?.trim().toLowerCase() == loan.contactName.trim().toLowerCase(),
+                                    orElse: () => TransactionSplitDetail()..amount = -1.0,
+                                  );
+                                  if (detail.amount >= 0) {
+                                    displayAmount = detail.amount;
+                                    hasSplitForThisLoan = true;
+                                  }
+                                }
+                                final amtStr = '${isIncome ? '+' : '-'}₹${displayAmount.toStringAsFixed(0)}';
                                 final dateStr = '${tx.timestamp.day}/${tx.timestamp.month}/${tx.timestamp.year}';
 
                                 return Padding(
@@ -282,13 +316,27 @@ class LoanDetailPage extends ConsumerWidget {
                                         '${tx.category} • $dateStr',
                                         style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                                       ),
-                                      trailing: Text(
-                                        amtStr,
-                                        style: TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.bold,
-                                          color: amtColor,
-                                        ),
+                                      trailing: Column(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        crossAxisAlignment: CrossAxisAlignment.end,
+                                        children: [
+                                          Text(
+                                            amtStr,
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.bold,
+                                              color: amtColor,
+                                            ),
+                                          ),
+                                          if (tx.isSplit && hasSplitForThisLoan)
+                                            Text(
+                                              '(₹${tx.amount.toStringAsFixed(0)})',
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: AppColors.textMuted,
+                                              ),
+                                            ),
+                                        ],
                                       ),
                                     ),
                                   ),

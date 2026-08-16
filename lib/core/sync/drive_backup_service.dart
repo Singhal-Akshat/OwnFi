@@ -32,14 +32,14 @@ class DriveBackupService {
 
       final driveApi = drive.DriveApi(client);
       var list = await driveApi.files.list(
-        q: "name = 'money_tracker_backup.isar.enc' and parents in 'appDataFolder'",
+        q: "name = 'money_tracker_backup.isar' and parents in 'appDataFolder'",
         spaces: 'appDataFolder',
         $fields: 'files(id, name, modifiedTime)',
       );
 
       if (list.files == null || list.files!.isEmpty) {
         list = await driveApi.files.list(
-          q: "name = 'money_tracker_backup.isar' and parents in 'appDataFolder'",
+          q: "name = 'money_tracker_backup.isar.enc' and parents in 'appDataFolder'",
           spaces: 'appDataFolder',
           $fields: 'files(id, name, modifiedTime)',
         );
@@ -218,20 +218,37 @@ class DriveBackupService {
       final driveApi = drive.DriveApi(client);
 
       // Query for backup
+      // Print all files in Google Drive AppData to check what backups actually exist
+      try {
+        final allFilesList = await driveApi.files.list(
+          spaces: 'appDataFolder',
+          $fields: 'files(id, name, modifiedTime, size)',
+        );
+        if (allFilesList.files != null) {
+          for (var f in allFilesList.files!) {
+            debugPrint('Drive AppData File: name=${f.name}, id=${f.id}, modifiedTime=${f.modifiedTime}, size=${f.size}');
+          }
+        } else {
+          debugPrint('Drive AppData Files list is null');
+        }
+      } catch (e) {
+        debugPrint('Error listing all Drive AppData files: $e');
+      }
+
       var list = await driveApi.files.list(
-        q: "name = 'money_tracker_backup.isar.enc' and parents in 'appDataFolder'",
+        q: "name = 'money_tracker_backup.isar' and parents in 'appDataFolder'",
         spaces: 'appDataFolder',
         $fields: 'files(id, name, modifiedTime)',
       );
 
-      bool isEncrypted = true;
+      bool isEncrypted = false;
       if (list.files == null || list.files!.isEmpty) {
         list = await driveApi.files.list(
-          q: "name = 'money_tracker_backup.isar' and parents in 'appDataFolder'",
+          q: "name = 'money_tracker_backup.isar.enc' and parents in 'appDataFolder'",
           spaces: 'appDataFolder',
           $fields: 'files(id, name, modifiedTime)',
         );
-        isEncrypted = false;
+        isEncrypted = true;
       }
 
       if (list.files == null || list.files!.isEmpty) {
@@ -273,18 +290,18 @@ class DriveBackupService {
 
       // Restore API keys if available
       var keysList = await driveApi.files.list(
-        q: "name = 'money_tracker_keys.json.enc' and parents in 'appDataFolder'",
+        q: "name = 'money_tracker_keys.json' and parents in 'appDataFolder'",
         spaces: 'appDataFolder',
         $fields: 'files(id, name)',
       );
-      bool isKeysEncrypted = true;
+      bool isKeysEncrypted = false;
       if (keysList.files == null || keysList.files!.isEmpty) {
         keysList = await driveApi.files.list(
-          q: "name = 'money_tracker_keys.json' and parents in 'appDataFolder'",
+          q: "name = 'money_tracker_keys.json.enc' and parents in 'appDataFolder'",
           spaces: 'appDataFolder',
           $fields: 'files(id, name)',
         );
-        isKeysEncrypted = false;
+        isKeysEncrypted = true;
       }
       if (keysList.files != null && keysList.files!.isNotEmpty) {
         final keysResponse =

@@ -368,277 +368,79 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                   ),
                 );
               }
+              final currentSort = ref.watch(transactionSortProvider);
+              final isDateSort = currentSort == 'date_desc' || currentSort == 'date_asc';
+
+              if (isDateSort) {
+                final List<TransactionListItem> listItems = [];
+                final Map<DateTime, List<Transaction>> dateGroups = {};
+                for (final tx in txs) {
+                  final dayDate = DateTime(tx.timestamp.year, tx.timestamp.month, tx.timestamp.day);
+                  dateGroups.putIfAbsent(dayDate, () => []).add(tx);
+                }
+
+                DateTime? currentDay;
+                for (final tx in txs) {
+                  final dayDate = DateTime(tx.timestamp.year, tx.timestamp.month, tx.timestamp.day);
+                  if (currentDay == null || currentDay != dayDate) {
+                    currentDay = dayDate;
+                    final dayTxs = dateGroups[dayDate] ?? [];
+                    double dayExpense = 0.0;
+                    double dayIncome = 0.0;
+                    for (final dayTx in dayTxs) {
+                      if (dayTx.transactionType == 'expense') {
+                        dayExpense += dayTx.amount;
+                      } else if (dayTx.transactionType == 'income') {
+                        dayIncome += dayTx.amount;
+                      }
+                    }
+                    listItems.add(DateHeaderItem(
+                      date: dayDate,
+                      totalExpense: dayExpense,
+                      totalIncome: dayIncome,
+                    ));
+                  }
+                  listItems.add(TransactionCardItem(transaction: tx));
+                }
+
+                return ListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: listItems.length,
+                  itemBuilder: (context, index) {
+                    final item = listItems[index];
+                    if (item is DateHeaderItem) {
+                      return _buildDayHeader(item);
+                    }
+                    final tx = (item as TransactionCardItem).transaction;
+                    return _buildTransactionCard(
+                      context,
+                      ref,
+                      tx,
+                      isGrouped: true,
+                      cardsState: cardsState,
+                      bankAccountsState: bankAccountsState,
+                    );
+                  },
+                );
+              }
+
               return ListView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 itemCount: txs.length,
                 itemBuilder: (context, index) {
                   final tx = txs[index];
-                  Color iconColor = AppColors.neonTeal;
-                  if (tx.transactionType == 'income') {
-                    iconColor = AppColors.neonEmerald;
-                  } else if (tx.transactionType == 'transfer') {
-                    iconColor = AppColors.neonPink;
-                  } else if (tx.category == 'Entertainment') {
-                    iconColor = AppColors.neonPurple;
-                  }
-
-                  final formattedAmt =
-                      '${tx.transactionType == 'income' ? '+' : '-'}₹${tx.amount.toStringAsFixed(0)}';
-                  final dateStr =
-                      '${tx.timestamp.day} ${_getMonthName(tx.timestamp.month)}';
-
-                  return Dismissible(
-                    key: ValueKey(tx.id),
-                    direction: DismissDirection.endToStart,
-                    background: Container(
-                      alignment: Alignment.centerRight,
-                      padding: const EdgeInsets.only(right: 20),
-                      decoration: BoxDecoration(
-                        color: Colors.redAccent.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: const Icon(
-                        Icons.delete_sweep_rounded,
-                        color: Colors.redAccent,
-                        size: 28,
-                      ),
-                    ),
-                    onDismissed: (_) {
-                      ref
-                          .read(transactionsProvider.notifier)
-                          .removeTransaction(tx.id);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('${tx.description} deleted'),
-                          backgroundColor: AppColors.obsidianSurface,
-                        ),
-                      );
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: GlassBlur(
-                        borderRadius: 16,
-                        useBlur: false,
-                        child: ListTile(
-                          onTap: () => showTransactionDetailDialog(context, tx),
-                          leading: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: CategoryUtils.getCategoryColor(tx.category, iconColor).withOpacity(0.1),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  CategoryUtils.getCategoryIcon(tx.category),
-                                  color: CategoryUtils.getCategoryColor(tx.category, iconColor),
-                                  size: 16,
-                                ),
-                                const SizedBox(height: 4),
-                                () {
-                                  Widget accountIcon = Icon(
-                                    tx.cardId != null
-                                        ? Icons.credit_card_rounded
-                                        : (tx.accountName != null &&
-                                                (tx.accountName!.startsWith('bank:') ||
-                                                    tx.accountName == 'Bank')
-                                            ? Icons.account_balance_rounded
-                                            : Icons.wallet_rounded),
-                                    color: tx.cardId != null
-                                        ? Colors.white70
-                                        : (tx.accountName != null &&
-                                                (tx.accountName!.startsWith('bank:') ||
-                                                    tx.accountName == 'Bank')
-                                            ? Colors.white70
-                                            : AppColors.neonEmerald),
-                                    size: 16,
-                                  );
-                                  if (tx.cardId != null) {
-                                    final cardId = int.tryParse(tx.cardId!);
-                                    final card = cardsState.valueOrNull?.firstWhere(
-                                      (c) => c.id == cardId,
-                                      orElse: () => CreditCard(),
-                                    );
-                                    if (card != null && card.imageUrl.isNotEmpty) {
-                                        accountIcon = ClipRRect(
-                                          borderRadius: BorderRadius.circular(3),
-                                          child: SizedBox(
-                                            width: 20,
-                                            height: 14,
-                                            child: card.imageUrl
-                                                    .toLowerCase()
-                                                    .endsWith('.svg')
-                                                ? SvgPicture.asset(
-                                                    'assets/credit_card_images/${card.imageUrl}',
-                                                    fit: BoxFit.fill,
-                                                    placeholderBuilder: (context) => Container(
-                                                      color: Colors.white10,
-                                                    ),
-                                                  )
-                                                : Image.asset(
-                                                    'assets/credit_card_images/${card.imageUrl}',
-                                                    fit: BoxFit.cover,
-                                                    frameBuilder: (context, child, frame, wasSync) {
-                                                      if (wasSync) return child;
-                                                      return frame == null
-                                                          ? Container(color: Colors.white10)
-                                                          : child;
-                                                    },
-                                                  ),
-                                          ),
-                                        );
-                                      } else {
-                                        accountIcon = Container(
-                                          width: 20,
-                                          height: 14,
-                                          decoration: BoxDecoration(
-                                            color: Colors.grey,
-                                            borderRadius: BorderRadius.circular(3),
-                                          ),
-                                          child: const Icon(
-                                            Icons.credit_card_rounded,
-                                            color: Colors.white,
-                                            size: 10,
-                                          ),
-                                        );
-                                      }
-                                    } else if (tx.accountName != null &&
-                                        tx.accountName!.startsWith('bank:')) {
-                                      final bankId = int.tryParse(
-                                        tx.accountName!.substring(5),
-                                      );
-                                      final bank = bankAccountsState.valueOrNull?.firstWhere(
-                                        (b) => b.id == bankId,
-                                        orElse: () => BankAccount(),
-                                      );
-                                      if (bank != null && bank.logoAsset.isNotEmpty) {
-                                        accountIcon = SvgPicture.asset(
-                                          'assets/bank_logos/${bank.logoAsset}',
-                                          width: 18,
-                                          height: 18,
-                                          placeholderBuilder: (context) => const SizedBox(
-                                            width: 18,
-                                            height: 18,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 1.0,
-                                              color: AppColors.neonTeal,
-                                            ),
-                                          ),
-                                        );
-                                      } else {
-                                        accountIcon = const Icon(
-                                          Icons.account_balance_rounded,
-                                          color: Colors.white70,
-                                          size: 18,
-                                        );
-                                      }
-                                    }
-                                    return accountIcon;
-                                  }(),
-                                ],
-                              ),
-                            ),
-                            title: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    tx.description,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.bold,
-                                      color: AppColors.textPrimary,
-                                    ),
-                                  ),
-                                ),
-                                if (tx.receiptPath != null && tx.receiptPath!.isNotEmpty) ...[
-                                  const SizedBox(width: 6),
-                                  const Icon(
-                                    Icons.attach_file_rounded,
-                                    size: 14,
-                                    color: AppColors.neonTeal,
-                                  ),
-                                ],
-                              ],
-                            ),
-                            subtitle: () {
-                              String accountDisplayName;
-                              if (tx.category == 'Investment') {
-                                accountDisplayName = tx.description;
-                              } else if (tx.cardId != null) {
-                                accountDisplayName = 'Credit Card';
-                              } else if (tx.accountName != null) {
-                                if (tx.accountName!.startsWith('bank:')) {
-                                  final bankId = int.tryParse(
-                                    tx.accountName!.substring(5),
-                                  );
-                                  final bank = bankAccountsState.valueOrNull
-                                      ?.firstWhere(
-                                        (b) => b.id == bankId,
-                                        orElse: () => BankAccount(),
-                                      );
-                                  accountDisplayName =
-                                      bank != null && bank.bankName.isNotEmpty
-                                      ? bank.bankName
-                                      : 'Bank';
-                                } else {
-                                  accountDisplayName = tx.accountName!;
-                                }
-                              } else {
-                                accountDisplayName = 'Cash';
-                              }
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${tx.category} • $accountDisplayName • $dateStr',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: AppColors.textSecondary,
-                                    ),
-                                  ),
-                                  if (tx.source != 'manual' || tx.parserSource != null)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 4.0),
-                                      child: Row(
-                                        children: [
-                                          if (tx.source == 'sms') const Text('📱 SMS', style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
-                                          if (tx.source == 'email') const Text('📧 Email', style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
-                                          if (tx.source == 'sms_email') const Text('📱✉️ SMS & Email', style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
-                                          if (tx.source != 'manual' && tx.parserSource != null) const Text(' • ', style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
-                                          if (tx.parserSource != null)
-                                            Text(
-                                              tx.parserSource == 'gemini' ? '✨ Gemini' : (tx.parserSource == 'gemma' ? '🧠 Gemma' : '⚙️ Regex'),
-                                              style: TextStyle(
-                                                fontSize: 10,
-                                                color: tx.parserSource == 'gemini' ? AppColors.neonPurple : (tx.parserSource == 'gemma' ? AppColors.neonTeal : AppColors.textMuted),
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                ],
-                              );
-                            }(),
-                            trailing: Text(
-                              formattedAmt,
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold,
-                                color: tx.transactionType == 'income'
-                                      ? AppColors.neonEmerald
-                                      : Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                );
+                  return _buildTransactionCard(
+                    context,
+                    ref,
+                    tx,
+                    isGrouped: false,
+                    cardsState: cardsState,
+                    bankAccountsState: bankAccountsState,
+                  );
+                },
+              );
             },
           )
         else
@@ -1443,4 +1245,407 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
       ),
     );
   }
+
+  // --- HELPER METHODS FOR TRANSACTION GROUPING ---
+
+  String _formatHeaderDate(DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+    final localDate = DateTime(date.year, date.month, date.day);
+
+    if (localDate == today) {
+      return 'Today';
+    } else if (localDate == yesterday) {
+      return 'Yesterday';
+    } else {
+      final weekdayName = _getWeekdayName(date.weekday);
+      final monthName = _getMonthName(date.month);
+      return '$weekdayName, ${date.day} $monthName';
+    }
+  }
+
+  static String _getWeekdayName(int weekday) {
+    const weekdays = [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ];
+    return weekdays[weekday - 1];
+  }
+
+  String _formatTime(DateTime dt) {
+    final hour = dt.hour;
+    final minute = dt.minute;
+    final ampm = hour >= 12 ? 'PM' : 'AM';
+    final displayHour = hour % 12 == 0 ? 12 : hour % 12;
+    final displayMinute = minute.toString().padLeft(2, '0');
+    return '$displayHour:$displayMinute $ampm';
+  }
+
+  Widget _buildDayHeader(DateHeaderItem header) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 18, bottom: 10, left: 4, right: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            _formatHeaderDate(header.date),
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: AppColors.textSecondary,
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (header.totalExpense > 0) ...[
+                const Text(
+                  'Spent: ',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+                Text(
+                  '₹${header.totalExpense.toStringAsFixed(0)}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+              if (header.totalExpense > 0 && header.totalIncome > 0)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 6.0),
+                  child: Text(
+                    '•',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ),
+              if (header.totalIncome > 0) ...[
+                const Text(
+                  'Recv: ',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+                Text(
+                  '₹${header.totalIncome.toStringAsFixed(0)}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.neonEmerald,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTransactionCard(
+    BuildContext context,
+    WidgetRef ref,
+    Transaction tx, {
+    required bool isGrouped,
+    required AsyncValue<List<CreditCard>> cardsState,
+    required AsyncValue<List<BankAccount>> bankAccountsState,
+  }) {
+    Color iconColor = AppColors.neonTeal;
+    if (tx.transactionType == 'income') {
+      iconColor = AppColors.neonEmerald;
+    } else if (tx.transactionType == 'transfer') {
+      iconColor = AppColors.neonPink;
+    } else if (tx.category == 'Entertainment') {
+      iconColor = AppColors.neonPurple;
+    }
+
+    final formattedAmt =
+        '${tx.transactionType == 'income' ? '+' : '-'}₹${tx.amount.toStringAsFixed(0)}';
+    final dateStr =
+        '${tx.timestamp.day} ${_getMonthName(tx.timestamp.month)}';
+
+    return Dismissible(
+      key: ValueKey(tx.id),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 20),
+        decoration: BoxDecoration(
+          color: Colors.redAccent.withOpacity(0.2),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: const Icon(
+          Icons.delete_sweep_rounded,
+          color: Colors.redAccent,
+          size: 28,
+        ),
+      ),
+      onDismissed: (_) {
+        ref.read(transactionsProvider.notifier).removeTransaction(tx.id);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${tx.description} deleted'),
+            backgroundColor: AppColors.obsidianSurface,
+          ),
+        );
+      },
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: GlassBlur(
+          borderRadius: 16,
+          useBlur: false,
+          child: ListTile(
+            onTap: () => showTransactionDetailDialog(context, tx),
+            leading: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: CategoryUtils.getCategoryColor(tx.category, iconColor).withOpacity(0.1),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    CategoryUtils.getCategoryIcon(tx.category),
+                    color: CategoryUtils.getCategoryColor(tx.category, iconColor),
+                    size: 16,
+                  ),
+                  const SizedBox(height: 4),
+                  () {
+                    Widget accountIcon = Icon(
+                      tx.cardId != null
+                          ? Icons.credit_card_rounded
+                          : (tx.accountName != null &&
+                                  (tx.accountName!.startsWith('bank:') ||
+                                      tx.accountName == 'Bank')
+                              ? Icons.account_balance_rounded
+                              : Icons.wallet_rounded),
+                      color: tx.cardId != null
+                          ? Colors.white70
+                          : (tx.accountName != null &&
+                                  (tx.accountName!.startsWith('bank:') ||
+                                      tx.accountName == 'Bank')
+                              ? Colors.white70
+                              : AppColors.neonEmerald),
+                      size: 16,
+                    );
+                    if (tx.cardId != null) {
+                      final cardId = int.tryParse(tx.cardId!);
+                      final card = cardsState.valueOrNull?.firstWhere(
+                        (c) => c.id == cardId,
+                        orElse: () => CreditCard(),
+                      );
+                      if (card != null && card.imageUrl.isNotEmpty) {
+                        accountIcon = ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: SizedBox(
+                            width: 20,
+                            height: 14,
+                            child: card.imageUrl
+                                    .toLowerCase()
+                                    .endsWith('.svg')
+                                ? SvgPicture.asset(
+                                    'assets/credit_card_images/${card.imageUrl}',
+                                    fit: BoxFit.fill,
+                                    placeholderBuilder: (context) => Container(
+                                      color: Colors.white10,
+                                    ),
+                                  )
+                                : Image.asset(
+                                    'assets/credit_card_images/${card.imageUrl}',
+                                    fit: BoxFit.cover,
+                                    frameBuilder: (context, child, frame, wasSync) {
+                                      if (wasSync) return child;
+                                      return frame == null
+                                          ? Container(color: Colors.white10)
+                                          : child;
+                                    },
+                                  ),
+                          ),
+                        );
+                      } else {
+                        accountIcon = Container(
+                          width: 20,
+                          height: 14,
+                          decoration: BoxDecoration(
+                            color: Colors.grey,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                          child: const Icon(
+                            Icons.credit_card_rounded,
+                            color: Colors.white,
+                            size: 10,
+                          ),
+                        );
+                      }
+                    } else if (tx.accountName != null &&
+                        tx.accountName!.startsWith('bank:')) {
+                      final bankId = int.tryParse(
+                        tx.accountName!.substring(5),
+                      );
+                      final bank = bankAccountsState.valueOrNull?.firstWhere(
+                        (b) => b.id == bankId,
+                        orElse: () => BankAccount(),
+                      );
+                      if (bank != null && bank.logoAsset.isNotEmpty) {
+                        accountIcon = SvgPicture.asset(
+                          'assets/bank_logos/${bank.logoAsset}',
+                          width: 18,
+                          height: 18,
+                          placeholderBuilder: (context) => const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.0,
+                              color: AppColors.neonTeal,
+                            ),
+                          ),
+                        );
+                      } else {
+                        accountIcon = const Icon(
+                          Icons.account_balance_rounded,
+                          color: Colors.white70,
+                          size: 18,
+                        );
+                      }
+                    }
+                    return accountIcon;
+                  }(),
+                ],
+              ),
+            ),
+            title: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    tx.description,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+                if (tx.receiptPath != null && tx.receiptPath!.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  const Icon(
+                    Icons.attach_file_rounded,
+                    size: 14,
+                    color: AppColors.neonTeal,
+                  ),
+                ],
+              ],
+            ),
+            subtitle: () {
+              String accountDisplayName;
+              if (tx.category == 'Investment') {
+                accountDisplayName = tx.description;
+              } else if (tx.cardId != null) {
+                accountDisplayName = 'Credit Card';
+              } else if (tx.accountName != null) {
+                if (tx.accountName!.startsWith('bank:')) {
+                  final bankId = int.tryParse(
+                    tx.accountName!.substring(5),
+                  );
+                  final bank = bankAccountsState.valueOrNull
+                      ?.firstWhere(
+                        (b) => b.id == bankId,
+                        orElse: () => BankAccount(),
+                      );
+                  accountDisplayName =
+                      bank != null && bank.bankName.isNotEmpty
+                      ? bank.bankName
+                      : 'Bank';
+                } else {
+                  accountDisplayName = tx.accountName!;
+                }
+              } else {
+                accountDisplayName = 'Cash';
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${tx.category} • $accountDisplayName • ${isGrouped ? _formatTime(tx.timestamp) : dateStr}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  if (tx.source != 'manual' || tx.parserSource != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4.0),
+                      child: Row(
+                        children: [
+                          if (tx.source == 'sms') const Text('📱 SMS', style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
+                          if (tx.source == 'email') const Text('📧 Email', style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
+                          if (tx.source == 'sms_email') const Text('📱✉️ SMS & Email', style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
+                          if (tx.source != 'manual' && tx.parserSource != null) const Text(' • ', style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
+                          if (tx.parserSource != null)
+                            Text(
+                              tx.parserSource == 'gemini' ? '✨ Gemini' : (tx.parserSource == 'gemma' ? '🧠 Gemma' : '⚙️ Regex'),
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: tx.parserSource == 'gemini' ? AppColors.neonPurple : (tx.parserSource == 'gemma' ? AppColors.neonTeal : AppColors.textMuted),
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              );
+            }(),
+            trailing: Text(
+              formattedAmt,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+                color: tx.transactionType == 'income'
+                      ? AppColors.neonEmerald
+                      : Colors.white,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+abstract class TransactionListItem {}
+
+class DateHeaderItem extends TransactionListItem {
+  final DateTime date;
+  final double totalExpense;
+  final double totalIncome;
+
+  DateHeaderItem({
+    required this.date,
+    required this.totalExpense,
+    required this.totalIncome,
+  });
+}
+
+class TransactionCardItem extends TransactionListItem {
+  final Transaction transaction;
+
+  TransactionCardItem({
+    required this.transaction,
+  });
 }
