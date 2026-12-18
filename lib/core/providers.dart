@@ -99,6 +99,15 @@ class Transactions extends _$Transactions {
     if (budgets.isEmpty) return;
 
     final txs = state.valueOrNull ?? [];
+    // Collect all refund amounts linked to transactions
+    final Map<int, double> refundMapByParentTxId = {};
+    for (final t in txs) {
+      if (!t.isDeleted && t.transactionType == 'income' && t.isRefund && t.linkedParentTxId != null) {
+        refundMapByParentTxId[t.linkedParentTxId!] =
+            (refundMapByParentTxId[t.linkedParentTxId!] ?? 0.0) + t.amount;
+      }
+    }
+
     double categorySpent = 0.0;
     double globalSpent = 0.0;
 
@@ -107,9 +116,17 @@ class Transactions extends _$Transactions {
           tx.timestamp.month == transaction.timestamp.month &&
           !tx.isDeleted &&
           tx.transactionType == 'expense') {
-        globalSpent += tx.amount;
+        double effectiveAmt = tx.amount;
+        if (tx.isSplit) {
+          final lent = tx.splitDetails.fold<double>(0.0, (s, d) => s + d.amount);
+          effectiveAmt = (effectiveAmt - lent).clamp(0.0, double.infinity);
+        }
+        final refAmt = refundMapByParentTxId[tx.id] ?? 0.0;
+        effectiveAmt = (effectiveAmt - refAmt).clamp(0.0, double.infinity);
+
+        globalSpent += effectiveAmt;
         if (tx.category == transaction.category) {
-          categorySpent += tx.amount;
+          categorySpent += effectiveAmt;
         }
       }
     }
@@ -559,7 +576,24 @@ Map<String, double> monthlyCategoryDistribution(
   final txs = ref.watch(transactionsProvider).valueOrNull ?? [];
   final excluded = ref.watch(insightsExcludedCategoriesProvider);
   final distribution = <String, double>{};
+
+  // Collect all refund amounts linked to transactions
+  final Map<int, double> refundMapByParentTxId = {};
   for (final tx in txs) {
+    if (!tx.isDeleted && tx.transactionType == 'income' && tx.isRefund && tx.linkedParentTxId != null) {
+      refundMapByParentTxId[tx.linkedParentTxId!] =
+          (refundMapByParentTxId[tx.linkedParentTxId!] ?? 0.0) + tx.amount;
+    }
+  }
+
+  for (final tx in txs) {
+    if (tx.isDeleted) continue;
+
+    // If it's a refund linked to an expense, skip counting it as standalone income in distribution
+    if (type == 'income' && tx.transactionType == 'income' && tx.isRefund && tx.linkedParentTxId != null) {
+      continue;
+    }
+
     if (tx.transactionType == type &&
         tx.timestamp.year == month.year &&
         tx.timestamp.month == month.month) {
@@ -571,6 +605,10 @@ Map<String, double> monthlyCategoryDistribution(
       if (tx.isSplit) {
         final lentAmount = tx.splitDetails.fold<double>(0.0, (sum, detail) => sum + detail.amount);
         amount = (amount - lentAmount).clamp(0.0, double.infinity);
+      }
+      if (type == 'expense') {
+        final refundAmt = refundMapByParentTxId[tx.id] ?? 0.0;
+        amount = (amount - refundAmt).clamp(0.0, double.infinity);
       }
       distribution[cat] = (distribution[cat] ?? 0.0) + amount;
     }
@@ -584,13 +622,28 @@ Map<String, double> monthlyCashFlow(MonthlyCashFlowRef ref, DateTime month) {
   final excluded = ref.watch(insightsExcludedCategoriesProvider);
   double income = 0.0;
   double expense = 0.0;
+
+  // Collect all refund amounts linked to transactions
+  final Map<int, double> refundMapByParentTxId = {};
   for (final tx in txs) {
+    if (!tx.isDeleted && tx.transactionType == 'income' && tx.isRefund && tx.linkedParentTxId != null) {
+      refundMapByParentTxId[tx.linkedParentTxId!] =
+          (refundMapByParentTxId[tx.linkedParentTxId!] ?? 0.0) + tx.amount;
+    }
+  }
+
+  for (final tx in txs) {
+    if (tx.isDeleted) continue;
     if (tx.timestamp.year == month.year && tx.timestamp.month == month.month) {
       final cat = tx.category.isEmpty ? 'Other' : tx.category;
       if (excluded.contains(cat)) {
         continue;
       }
       if (tx.transactionType == 'income') {
+        if (tx.isRefund && tx.linkedParentTxId != null) {
+          // Do not count linked refund as separate income because it reduces net expense
+          continue;
+        }
         income += tx.amount;
       } else if (tx.transactionType == 'expense') {
         double amount = tx.amount;
@@ -598,6 +651,8 @@ Map<String, double> monthlyCashFlow(MonthlyCashFlowRef ref, DateTime month) {
           final lentAmount = tx.splitDetails.fold<double>(0.0, (sum, detail) => sum + detail.amount);
           amount = (amount - lentAmount).clamp(0.0, double.infinity);
         }
+        final refundAmt = refundMapByParentTxId[tx.id] ?? 0.0;
+        amount = (amount - refundAmt).clamp(0.0, double.infinity);
         expense += amount;
       }
     }

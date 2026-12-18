@@ -53,6 +53,14 @@ class _InsightsViewState extends ConsumerState<InsightsView> {
   }
 
   void _showCategoryTransactionsBottomSheet(BuildContext context, String categoryName, List<Transaction> transactions) {
+    final allTxs = ref.read(transactionsProvider).valueOrNull ?? [];
+    final Map<int, double> refundMap = {};
+    for (final tx in allTxs) {
+      if (!tx.isDeleted && tx.transactionType == 'income' && tx.isRefund && tx.linkedParentTxId != null) {
+        refundMap[tx.linkedParentTxId!] = (refundMap[tx.linkedParentTxId!] ?? 0.0) + tx.amount;
+      }
+    }
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -130,6 +138,10 @@ class _InsightsViewState extends ConsumerState<InsightsView> {
                             final lentAmount = tx.splitDetails.fold<double>(0.0, (s, detail) => s + detail.amount);
                             amount = (amount - lentAmount).clamp(0.0, double.infinity);
                           }
+                          if (_selectedType == 'expense') {
+                            final refundAmt = refundMap[tx.id] ?? 0.0;
+                            amount = (amount - refundAmt).clamp(0.0, double.infinity);
+                          }
                           return sum + amount;
                         }).toIndianRupee(),
                         style: const TextStyle(
@@ -164,7 +176,11 @@ class _InsightsViewState extends ConsumerState<InsightsView> {
                               final lentAmount = tx.splitDetails.fold<double>(0.0, (s, detail) => s + detail.amount);
                               amount = (amount - lentAmount).clamp(0.0, double.infinity);
                             }
-                            final formattedAmt = '${tx.transactionType == 'income' ? '+' : '-'}₹${amount.toStringAsFixed(0)}';
+                            final refundAmt = (_selectedType == 'expense') ? (refundMap[tx.id] ?? 0.0) : 0.0;
+                            final netAmount = (amount - refundAmt).clamp(0.0, double.infinity);
+                            final isRefunded = refundAmt > 0;
+
+                            final formattedAmt = '${tx.transactionType == 'income' ? '+' : '-'}₹${netAmount.toStringAsFixed(0)}';
                             final dateStr = '${tx.timestamp.day} ${_months[tx.timestamp.month - 1].substring(0, 3)}';
 
                             return Material(
@@ -210,6 +226,28 @@ class _InsightsViewState extends ConsumerState<InsightsView> {
                                             ),
                                           ),
                                         ],
+                                        if (isRefunded) ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: netAmount == 0
+                                                  ? AppColors.neonEmerald.withOpacity(0.15)
+                                                  : Colors.amberAccent.withOpacity(0.15),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              netAmount == 0
+                                                  ? 'Fully Refunded'
+                                                  : 'Partial Refund (Net: ₹${netAmount.toStringAsFixed(0)})',
+                                              style: TextStyle(
+                                                color: netAmount == 0 ? AppColors.neonEmerald : Colors.amberAccent,
+                                                fontSize: 9,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
                                       ],
                                     ),
                                     subtitle: Text(
@@ -226,7 +264,7 @@ class _InsightsViewState extends ConsumerState<InsightsView> {
                                         fontWeight: FontWeight.bold,
                                         color: tx.transactionType == 'income'
                                             ? AppColors.neonEmerald
-                                            : Colors.white,
+                                            : (netAmount == 0 ? AppColors.textMuted : Colors.white),
                                       ),
                                     ),
                                   ),
@@ -525,7 +563,9 @@ class _InsightsViewState extends ConsumerState<InsightsView> {
                                   final categoryName = sortedEntries[touchedIndex].key;
                                   final txs = ref.read(transactionsProvider).valueOrNull ?? [];
                                   final filteredTxs = txs.where((tx) =>
+                                      !tx.isDeleted &&
                                       tx.transactionType == _selectedType &&
+                                      (!(_selectedType == 'income' && tx.isRefund && tx.linkedParentTxId != null)) &&
                                       tx.timestamp.year == _selectedMonth.year &&
                                       tx.timestamp.month == _selectedMonth.month &&
                                       (tx.category == categoryName || (tx.category.isEmpty && categoryName == 'Other'))
@@ -608,7 +648,9 @@ class _InsightsViewState extends ConsumerState<InsightsView> {
                           onTap: () {
                             final txs = ref.read(transactionsProvider).valueOrNull ?? [];
                             final filteredTxs = txs.where((tx) =>
+                                !tx.isDeleted &&
                                 tx.transactionType == _selectedType &&
+                                (!(_selectedType == 'income' && tx.isRefund && tx.linkedParentTxId != null)) &&
                                 tx.timestamp.year == _selectedMonth.year &&
                                 tx.timestamp.month == _selectedMonth.month &&
                                 (tx.category == categoryName || (tx.category.isEmpty && categoryName == 'Other'))

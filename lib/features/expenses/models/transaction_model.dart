@@ -30,6 +30,8 @@ class Transaction {
   String? aiComparisonNotes; // A/B testing comparison
   String? rawMessage; // Store original SMS or Email body
   int? linkedLoanId; // Nullable link to a Loan
+  int? linkedParentTxId; // Nullable link to an original Transaction (for refunds)
+  bool isRefund = false; // Flag indicating this transaction is a refund
   String? receiptPath; // Local path to attached receipt image/document
 }
 

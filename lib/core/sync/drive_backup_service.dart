@@ -11,11 +11,71 @@ import '../database_service.dart';
 import '../utils/encryption_helper.dart';
 import 'google_auth_manager.dart';
 
+class DriveBackupEntry {
+  final String id;
+  final String name;
+  final DateTime modifiedTime;
+  final int? sizeBytes;
+  final bool isEncrypted;
+
+  const DriveBackupEntry({
+    required this.id,
+    required this.name,
+    required this.modifiedTime,
+    required this.isEncrypted,
+    this.sizeBytes,
+  });
+}
+
 class DriveBackupService {
+  static const int maxBackupsToKeep = 5;
   final GoogleAuthManager _authManager;
   final _storage = const FlutterSecureStorage();
 
   DriveBackupService(this._authManager);
+
+  /// Lists all Money Tracker database backups in Google Drive appDataFolder, newest first.
+  Future<List<DriveBackupEntry>> _listBackupFiles(drive.DriveApi driveApi) async {
+    final list = await driveApi.files.list(
+      q: "name contains 'money_tracker_backup' and parents in 'appDataFolder'",
+      spaces: 'appDataFolder',
+      $fields: 'files(id, name, modifiedTime, size)',
+    );
+    final files = list.files ?? [];
+    final entries = <DriveBackupEntry>[];
+    for (final f in files) {
+      final name = f.name ?? '';
+      if (f.id == null || (!name.endsWith('.isar') && !name.endsWith('.isar.enc'))) {
+        continue;
+      }
+      entries.add(
+        DriveBackupEntry(
+          id: f.id!,
+          name: name,
+          modifiedTime: f.modifiedTime ?? DateTime.fromMillisecondsSinceEpoch(0),
+          sizeBytes: int.tryParse(f.size ?? ''),
+          isEncrypted: name.endsWith('.enc'),
+        ),
+      );
+    }
+    entries.sort((a, b) => b.modifiedTime.compareTo(a.modifiedTime));
+    return entries;
+  }
+
+  /// Public method for UI to list available backups for the primary Google account.
+  Future<List<DriveBackupEntry>> listBackups() async {
+    final accounts = await _authManager.getLinkedAccounts();
+    final primary = accounts.firstWhere(
+      (element) => element.isPrimary,
+      orElse: () => throw StateError('No primary backup account configured.'),
+    );
+    final client = await _authManager.getHttpClient(primary, GoogleAuthManager.primaryScopes);
+    if (client == null) {
+      throw StateError('Could not authenticate. Please re-link your Google account.');
+    }
+    final driveApi = drive.DriveApi(client);
+    return _listBackupFiles(driveApi);
+  }
 
   // Startup cloud sync pull check
   Future<bool> syncOnStartup(DatabaseService dbService) async {
@@ -31,24 +91,10 @@ class DriveBackupService {
       if (client == null) return false;
 
       final driveApi = drive.DriveApi(client);
-      var list = await driveApi.files.list(
-        q: "name = 'money_tracker_backup.isar' and parents in 'appDataFolder'",
-        spaces: 'appDataFolder',
-        $fields: 'files(id, name, modifiedTime)',
-      );
-
-      if (list.files == null || list.files!.isEmpty) {
-        list = await driveApi.files.list(
-          q: "name = 'money_tracker_backup.isar.enc' and parents in 'appDataFolder'",
-          spaces: 'appDataFolder',
-          $fields: 'files(id, name, modifiedTime)',
-        );
-      }
-
-      if (list.files == null || list.files!.isEmpty) return false;
-      final cloudFile = list.files!.first;
-      final cloudModifiedTime = cloudFile.modifiedTime;
-      if (cloudModifiedTime == null) return false;
+      final backups = await _listBackupFiles(driveApi);
+      if (backups.isEmpty) return false;
+      final newest = backups.first;
+      final cloudModifiedTime = newest.modifiedTime;
 
       final localLastBackupStr = await _storage.read(
         key: 'last_local_backup_time',
@@ -107,28 +153,23 @@ class DriveBackupService {
       if (!await isarDbFile.exists()) return 'Local database file not found.';
       final bytes = await isarDbFile.readAsBytes();
 
-      // Query for existing backup in AppData
-      final list = await driveApi.files.list(
-        q: "name = 'money_tracker_backup.isar' and parents in 'appDataFolder'",
-        spaces: 'appDataFolder',
-      );
-
+      // Create a new timestamped backup so previous backups are preserved
+      final timestamp = DateTime.now().toUtc().millisecondsSinceEpoch;
       final media = drive.Media(Stream.value(bytes), bytes.length);
       final driveFile = drive.File()
-        ..name = 'money_tracker_backup.isar'
+        ..name = 'money_tracker_backup_$timestamp.isar'
         ..parents = ['appDataFolder'];
 
-      if (list.files != null && list.files!.isNotEmpty) {
-        // Update existing backup
-        final existingId = list.files!.first.id!;
-        await driveApi.files.update(
-          drive.File(),
-          existingId,
-          uploadMedia: media,
-        );
-      } else {
-        // Create new backup
-        await driveApi.files.create(driveFile, uploadMedia: media);
+      await driveApi.files.create(driveFile, uploadMedia: media);
+
+      // Keep only the most recent backups
+      final allBackups = await _listBackupFiles(driveApi);
+      for (final oldBackup in allBackups.skip(maxBackupsToKeep)) {
+        try {
+          await driveApi.files.delete(oldBackup.id);
+        } catch (e) {
+          debugPrint('Failed to prune old backup ${oldBackup.name}: $e');
+        }
       }
 
       // Backup API keys and UI/AI preferences securely to appDataFolder
@@ -200,7 +241,11 @@ class DriveBackupService {
   }
 
   // Restore/Sync Isar DB from Google Drive AppData folder
-  Future<String?> restoreFromCloud(DatabaseService dbService) async {
+  Future<String?> restoreFromCloud(
+    DatabaseService dbService, {
+    String? fileId,
+    bool? isEncrypted,
+  }) async {
     try {
       final masterPassword = await _storage.read(key: 'sync_master_password') ?? '';
 
@@ -217,50 +262,24 @@ class DriveBackupService {
 
       final driveApi = drive.DriveApi(client);
 
-      // Query for backup
-      // Print all files in Google Drive AppData to check what backups actually exist
-      try {
-        final allFilesList = await driveApi.files.list(
-          spaces: 'appDataFolder',
-          $fields: 'files(id, name, modifiedTime, size)',
-        );
-        if (allFilesList.files != null) {
-          for (var f in allFilesList.files!) {
-            debugPrint('Drive AppData File: name=${f.name}, id=${f.id}, modifiedTime=${f.modifiedTime}, size=${f.size}');
-          }
-        } else {
-          debugPrint('Drive AppData Files list is null');
+      final String targetFileId;
+      final bool targetEncrypted;
+      if (fileId != null) {
+        targetFileId = fileId;
+        targetEncrypted = isEncrypted ?? false;
+      } else {
+        final backups = await _listBackupFiles(driveApi);
+        if (backups.isEmpty) {
+          return 'No backup file found on Google Drive AppData folder.';
         }
-      } catch (e) {
-        debugPrint('Error listing all Drive AppData files: $e');
+        targetFileId = backups.first.id;
+        targetEncrypted = backups.first.isEncrypted;
       }
-
-      var list = await driveApi.files.list(
-        q: "name = 'money_tracker_backup.isar' and parents in 'appDataFolder'",
-        spaces: 'appDataFolder',
-        $fields: 'files(id, name, modifiedTime)',
-      );
-
-      bool isEncrypted = false;
-      if (list.files == null || list.files!.isEmpty) {
-        list = await driveApi.files.list(
-          q: "name = 'money_tracker_backup.isar.enc' and parents in 'appDataFolder'",
-          spaces: 'appDataFolder',
-          $fields: 'files(id, name, modifiedTime)',
-        );
-        isEncrypted = true;
-      }
-
-      if (list.files == null || list.files!.isEmpty) {
-        return 'No backup file found on Google Drive AppData folder.';
-      }
-      final cloudFile = list.files!.first;
-      final fileId = cloudFile.id!;
 
       // Download bytes
       final drive.Media response =
           await driveApi.files.get(
-                fileId,
+                targetFileId,
                 downloadOptions: drive.DownloadOptions.fullMedia,
               )
               as drive.Media;
@@ -270,7 +289,7 @@ class DriveBackupService {
 
       // Decrypt database bytes if encrypted
       final Uint8List decryptedBytes;
-      if (isEncrypted) {
+      if (targetEncrypted) {
         decryptedBytes = EncryptionHelper.decryptData(Uint8List.fromList(dataBytes), masterPassword);
       } else {
         decryptedBytes = Uint8List.fromList(dataBytes);
@@ -402,19 +421,11 @@ class DriveBackupService {
         }
       }
 
-      // Align local sync timestamp with cloud modified time
-      final cloudModifiedTime = cloudFile.modifiedTime;
-      if (cloudModifiedTime != null) {
-        await _storage.write(
-          key: 'last_local_backup_time',
-          value: cloudModifiedTime.toUtc().toIso8601String(),
-        );
-      } else {
-        await _storage.write(
-          key: 'last_local_backup_time',
-          value: DateTime.now().toUtc().toIso8601String(),
-        );
-      }
+      // Align local sync timestamp with restore time
+      await _storage.write(
+        key: 'last_local_backup_time',
+        value: DateTime.now().toUtc().toIso8601String(),
+      );
 
       return null;
     } catch (e) {

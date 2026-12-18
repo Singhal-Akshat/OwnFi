@@ -71,6 +71,7 @@ class _ModelDownloadPageState extends State<ModelDownloadPage> {
       builder: (ctx, snap) {
         final downloaded = snap.data ?? false;
         final progressNotifier = ModelDownloader.instance.activeDownloads[meta.id];
+        final statsNotifier = ModelDownloader.instance.activeDownloadStats[meta.id];
         
         return ListTile(
           title: Text(meta.displayName),
@@ -84,24 +85,47 @@ class _ModelDownloadPageState extends State<ModelDownloadPage> {
                   builder: (ctx, progress, child) {
                     return Padding(
                       padding: const EdgeInsets.only(top: 12.0, bottom: 4.0),
-                      child: Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: LinearProgressIndicator(
-                                value: progress,
-                                minHeight: 12,
-                                backgroundColor: Colors.grey.withOpacity(0.3),
-                                valueColor: const AlwaysStoppedAnimation<Color>(Colors.blueAccent),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: LinearProgressIndicator(
+                                    value: progress,
+                                    minHeight: 12,
+                                    backgroundColor: Colors.grey.withOpacity(0.3),
+                                    valueColor: const AlwaysStoppedAnimation<Color>(Colors.blueAccent),
+                                  ),
+                                ),
                               ),
+                              const SizedBox(width: 12),
+                              Text(
+                                '${(progress * 100).toStringAsFixed(1)}%',
+                                style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.blueAccent),
+                              ),
+                            ],
+                          ),
+                          if (statsNotifier != null)
+                            ValueListenableBuilder<DownloadStats>(
+                              valueListenable: statsNotifier,
+                              builder: (ctx, stats, _) {
+                                final receivedMb = (stats.receivedBytes / (1024 * 1024)).toStringAsFixed(1);
+                                final totalMb = (stats.totalBytes / (1024 * 1024)).toStringAsFixed(1);
+                                final speedText = stats.speedBytesPerSec >= 1024 * 1024
+                                    ? '${(stats.speedBytesPerSec / (1024 * 1024)).toStringAsFixed(2)} MB/s'
+                                    : '${(stats.speedBytesPerSec / 1024).toStringAsFixed(0)} KB/s';
+                                return Padding(
+                                  padding: const EdgeInsets.only(top: 6.0),
+                                  child: Text(
+                                    '$receivedMb MB / $totalMb MB  •  $speedText',
+                                    style: const TextStyle(fontSize: 12, color: Colors.white70),
+                                  ),
+                                );
+                              },
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Text(
-                            '${(progress * 100).toStringAsFixed(1)}%',
-                            style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.blueAccent),
-                          ),
                         ],
                       ),
                     );
@@ -126,7 +150,21 @@ class _ModelDownloadPageState extends State<ModelDownloadPage> {
                       } 
                     : () async {
                         // Start the download
-                        ModelDownloader.instance.downloadModel(context, meta).then((_) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Downloading ${meta.displayName}...'),
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
+                        ModelDownloader.instance.downloadModel(context, meta).then((path) {
+                          if (context.mounted && path != null) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('${meta.displayName} downloaded successfully!'),
+                                backgroundColor: Colors.green,
+                              ),
+                            );
+                          }
                           _loadData();
                         });
                         // Rebuild to show the progress bar immediately

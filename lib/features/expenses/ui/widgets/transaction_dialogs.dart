@@ -8,6 +8,7 @@ import 'package:isar/isar.dart';
 import 'package:file_picker/file_picker.dart' as fp;
 import '../../services/receipt_ocr_service.dart';
 import '../../../../core/theme.dart';
+import 'convert_to_emi_dialog.dart';
 import '../../../../core/database_service.dart';
 import '../../../../core/providers.dart';
 import '../../../../core/utils/category_utils.dart';
@@ -54,6 +55,11 @@ class TransactionFormController {
   bool isSplit = false;
   List<SplitPersonDraft> splitPeople = [SplitPersonDraft()];
 
+  // Refund details
+  bool isRefund = false;
+  int? selectedRefundTxId;
+  Transaction? selectedRefundTx;
+
   // Investment details
   bool isCreatingNewInvestment = false;
   String selectedInvestmentName = '';
@@ -90,6 +96,9 @@ class TransactionFormController {
     paybackContactController.clear();
     paybackDate = DateTime.now().add(const Duration(days: 30));
     selectedDebtId = null;
+    isRefund = false;
+    selectedRefundTxId = null;
+    selectedRefundTx = null;
     isSplit = false;
     for (final p in splitPeople) {
       p.dispose();
@@ -165,6 +174,8 @@ class TransactionFormController {
       tx.source = fallbackSource ?? 'manual';
     }
     tx.transactionType = selectedType;
+    tx.isRefund = selectedType == 'income' && isRefund;
+    tx.linkedParentTxId = (selectedType == 'income' && isRefund) ? selectedRefundTxId : null;
     tx.receiptPath = selectedReceiptPath;
     tx.parserSource = parserSource;
     tx.rawMessage = rawMessage;
@@ -585,6 +596,223 @@ class TransactionFormFields extends ConsumerWidget {
                       ),
                     ],
                   ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _showSelectRefundExpenseDialog(BuildContext context, WidgetRef ref) {
+    final allTxs = ref.read(transactionsProvider).valueOrNull ?? [];
+    final expenseTxs = allTxs.where((tx) => !tx.isDeleted && tx.transactionType == 'expense').toList()
+      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+
+    // Calculate existing refunds for each expense
+    final Map<int, double> existingRefundMap = {};
+    for (final tx in allTxs) {
+      if (!tx.isDeleted && tx.transactionType == 'income' && tx.isRefund && tx.linkedParentTxId != null) {
+        existingRefundMap[tx.linkedParentTxId!] =
+            (existingRefundMap[tx.linkedParentTxId!] ?? 0.0) + tx.amount;
+      }
+    }
+
+    final searchCtrl = TextEditingController();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final query = searchCtrl.text.trim().toLowerCase();
+            final filtered = expenseTxs.where((tx) {
+              if (query.isEmpty) return true;
+              return tx.description.toLowerCase().contains(query) ||
+                  tx.category.toLowerCase().contains(query) ||
+                  tx.amount.toString().contains(query);
+            }).toList();
+
+            return GlassBlur(
+              borderRadius: 24,
+              child: Container(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.8,
+                ),
+                color: AppColors.obsidianSurface.withOpacity(0.95),
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Select Original Expense',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.neonTeal,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Choose which expense transaction this refund is reversing.',
+                      style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: searchCtrl,
+                      decoration: InputDecoration(
+                        hintText: 'Search by merchant, category, or amount...',
+                        prefixIcon: const Icon(Icons.search_rounded, color: AppColors.neonTeal),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        filled: true,
+                        fillColor: Colors.white.withOpacity(0.04),
+                      ),
+                      onChanged: (_) => setModalState(() {}),
+                    ),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: filtered.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'No expense transactions found',
+                                style: TextStyle(color: AppColors.textMuted),
+                              ),
+                            )
+                          : ListView.separated(
+                              itemCount: filtered.length,
+                              separatorBuilder: (context, index) => const SizedBox(height: 8),
+                              itemBuilder: (context, index) {
+                                final tx = filtered[index];
+                                final refundedSoFar = existingRefundMap[tx.id] ?? 0.0;
+                                final remaining = (tx.amount - refundedSoFar).clamp(0.0, double.infinity);
+                                final isSelected = controller.selectedRefundTxId == tx.id;
+
+                                return Material(
+                                  color: Colors.transparent,
+                                  child: InkWell(
+                                    onTap: () {
+                                      controller.selectedRefundTxId = tx.id;
+                                      controller.selectedRefundTx = tx;
+                                      controller.isRefund = true;
+                                      if (controller.amountController.text.isEmpty ||
+                                          controller.amountController.text == '0') {
+                                        controller.amountController.text =
+                                            remaining > 0 ? remaining.toStringAsFixed(0) : tx.amount.toStringAsFixed(0);
+                                      }
+                                      if (controller.descriptionController.text.isEmpty) {
+                                        controller.descriptionController.text =
+                                            'Refund: ${tx.description.isNotEmpty ? tx.description : tx.category}';
+                                      }
+                                      onStateChanged();
+                                      Navigator.pop(ctx);
+                                    },
+                                    borderRadius: BorderRadius.circular(14),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                      decoration: BoxDecoration(
+                                        color: isSelected
+                                            ? AppColors.neonTeal.withOpacity(0.12)
+                                            : Colors.white.withOpacity(0.03),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                          color: isSelected
+                                              ? AppColors.neonTeal.withOpacity(0.5)
+                                              : Colors.white.withOpacity(0.06),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.all(8),
+                                            decoration: BoxDecoration(
+                                              color: CategoryUtils.getCategoryColor(
+                                                tx.category,
+                                                AppColors.neonTeal,
+                                              ).withOpacity(0.15),
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Icon(
+                                              CategoryUtils.getCategoryIcon(tx.category),
+                                              color: CategoryUtils.getCategoryColor(
+                                                tx.category,
+                                                AppColors.neonTeal,
+                                              ),
+                                              size: 20,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  tx.description.isNotEmpty ? tx.description : tx.category,
+                                                  style: const TextStyle(
+                                                    fontSize: 14,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: Colors.white,
+                                                  ),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  '${tx.category} • ${DateFormat('dd MMM yyyy').format(tx.timestamp)}',
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                    color: AppColors.textSecondary,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          Column(
+                                            crossAxisAlignment: CrossAxisAlignment.end,
+                                            children: [
+                                              Text(
+                                                '₹${tx.amount.toStringAsFixed(0)}',
+                                                style: const TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                              if (refundedSoFar > 0) ...[
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  'Refunded: ₹${refundedSoFar.toStringAsFixed(0)}',
+                                                  style: const TextStyle(
+                                                    fontSize: 10,
+                                                    color: AppColors.neonTeal,
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
                 ),
               ),
             );
@@ -1035,120 +1263,241 @@ class TransactionFormFields extends ConsumerWidget {
               ],
             const SizedBox(height: 12),
 
-            // Payback Toggle for Income
+            // Payback or Refund Toggle for Income
             if (controller.selectedType == 'income') ...[
-              CheckboxListTile(
-                title: const Text('Is this a borrowed loan to payback?'),
-                subtitle: const Text(
-                  '(Creates a debt entry in the ledger)',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontStyle: FontStyle.italic,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                value: controller.isPayback,
-                activeColor: AppColors.neonEmerald,
-                contentPadding: EdgeInsets.zero,
-                onChanged: (val) {
-                  if (val != null) {
-                    controller.isPayback = val;
-                    if (val) {
-                      controller.paybackContactController.text = controller.descriptionController.text;
-                    }
-                    onStateChanged();
-                  }
-                },
-              ),
-              if (controller.isPayback) ...[
-                const SizedBox(height: 10),
-                DropdownButtonFormField<int?>(
-                  value: controller.selectedDebtId,
-                  decoration: const InputDecoration(
-                    labelText: 'Link to existing friend ledger?',
-                    border: OutlineInputBorder(),
-                  ),
-                  dropdownColor: AppColors.obsidianSurface,
-                  isExpanded: true,
-                  items: () {
-                    final items = [
-                      const DropdownMenuItem<int?>(
-                        value: null,
-                        child: Text('Create New Ledger Entry...'),
-                      ),
-                      ...activeLoans
-                          .where((l) => !l.isCompleted)
-                          .map((l) => DropdownMenuItem<int?>(
-                                value: l.id,
-                                child: Text(l.isLent
-                                    ? '${l.contactName} (Debt: -₹${l.remainingBalance.toStringAsFixed(0)})'
-                                    : '${l.contactName} (Debt: ₹${l.remainingBalance.toStringAsFixed(0)})'),
-                              )),
-                    ];
-                    if (controller.selectedDebtId != null && !items.any((item) => item.value == controller.selectedDebtId)) {
-                      try {
-                        final l = activeLoans.firstWhere((loan) => loan.id == controller.selectedDebtId);
-                        items.add(DropdownMenuItem<int?>(
-                          value: l.id,
-                          child: Text(l.isLent
-                              ? '${l.contactName} (Debt: -₹${l.remainingBalance.toStringAsFixed(0)})'
-                              : '${l.contactName} (Debt: ₹${l.remainingBalance.toStringAsFixed(0)})'),
-                        ));
-                      } catch (_) {}
-                    }
-                    return items;
-                  }(),
-                  onChanged: (val) {
-                    controller.selectedDebtId = val;
-                    if (val != null) {
-                      final chosen = activeLoans.firstWhere((l) => l.id == val);
-                      controller.paybackContactController.text = chosen.contactName;
-                    } else {
-                      controller.paybackContactController.clear();
-                    }
-                    onStateChanged();
-                  },
-                ),
-                if (controller.selectedDebtId == null) ...[
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: controller.paybackContactController,
-                    decoration: const InputDecoration(
-                      labelText: 'Contact / Lender Name',
-                      hintText: 'e.g. Papa',
-                      border: OutlineInputBorder(),
+              // Refund Toggle
+              if (!controller.isPayback) ...[
+                CheckboxListTile(
+                  title: const Text('Link as Refund?'),
+                  subtitle: const Text(
+                    'Link to an original expense to calculate utilized amount in reports',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontStyle: FontStyle.italic,
+                      color: AppColors.textSecondary,
                     ),
                   ),
-                ],
-                const SizedBox(height: 10),
-                InkWell(
-                  onTap: () async {
-                    final d = await showDatePicker(
-                      context: context,
-                      initialDate: controller.paybackDate,
-                      firstDate: DateTime.now(),
-                      lastDate: DateTime.now().add(const Duration(days: 3650)),
-                    );
-                    if (d != null) {
-                      controller.paybackDate = d;
+                  value: controller.isRefund,
+                  activeColor: AppColors.neonTeal,
+                  contentPadding: EdgeInsets.zero,
+                  onChanged: (val) {
+                    if (val != null) {
+                      controller.isRefund = val;
+                      if (!val) {
+                        controller.selectedRefundTxId = null;
+                        controller.selectedRefundTx = null;
+                      } else if (controller.selectedRefundTx == null) {
+                        _showSelectRefundExpenseDialog(context, ref);
+                      }
                       onStateChanged();
                     }
                   },
-                  child: InputDecorator(
+                ),
+                if (controller.isRefund) ...[
+                  const SizedBox(height: 6),
+                  if (controller.selectedRefundTx != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.neonTeal.withOpacity(0.08),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppColors.neonTeal.withOpacity(0.3)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: CategoryUtils.getCategoryColor(
+                                controller.selectedRefundTx!.category,
+                                AppColors.neonTeal,
+                              ).withOpacity(0.2),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              CategoryUtils.getCategoryIcon(controller.selectedRefundTx!.category),
+                              color: CategoryUtils.getCategoryColor(
+                                controller.selectedRefundTx!.category,
+                                AppColors.neonTeal,
+                              ),
+                              size: 18,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  controller.selectedRefundTx!.description.isNotEmpty
+                                      ? controller.selectedRefundTx!.description
+                                      : 'Expense Transaction',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${controller.selectedRefundTx!.category} • ₹${controller.selectedRefundTx!.amount.toStringAsFixed(0)} • ${DateFormat('dd MMM yyyy').format(controller.selectedRefundTx!.timestamp)}',
+                                  style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.swap_horiz_rounded, color: AppColors.neonTeal, size: 20),
+                            tooltip: 'Change linked expense',
+                            onPressed: () => _showSelectRefundExpenseDialog(context, ref),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close_rounded, color: Colors.redAccent, size: 18),
+                            tooltip: 'Remove link',
+                            onPressed: () {
+                              controller.selectedRefundTxId = null;
+                              controller.selectedRefundTx = null;
+                              controller.isRefund = false;
+                              onStateChanged();
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else ...[
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.neonTeal,
+                        side: const BorderSide(color: AppColors.neonTeal),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      ),
+                      icon: const Icon(Icons.link_rounded, size: 18),
+                      label: const Text('Select Expense Transaction to Refund'),
+                      onPressed: () => _showSelectRefundExpenseDialog(context, ref),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                ],
+              ],
+
+              // Payback Toggle
+              if (!controller.isRefund) ...[
+                CheckboxListTile(
+                  title: const Text('Is this a borrowed loan to payback?'),
+                  subtitle: const Text(
+                    '(Creates a debt entry in the ledger)',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontStyle: FontStyle.italic,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  value: controller.isPayback,
+                  activeColor: AppColors.neonEmerald,
+                  contentPadding: EdgeInsets.zero,
+                  onChanged: (val) {
+                    if (val != null) {
+                      controller.isPayback = val;
+                      if (val) {
+                        controller.paybackContactController.text = controller.descriptionController.text;
+                      }
+                      onStateChanged();
+                    }
+                  },
+                ),
+                if (controller.isPayback) ...[
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<int?>(
+                    value: controller.selectedDebtId,
                     decoration: const InputDecoration(
-                      labelText: 'Expected Payback Date',
+                      labelText: 'Link to existing friend ledger?',
                       border: OutlineInputBorder(),
                     ),
-                    child: Text(DateFormat('dd MMMM yyyy').format(controller.paybackDate)),
+                    dropdownColor: AppColors.obsidianSurface,
+                    isExpanded: true,
+                    items: () {
+                      final items = [
+                        const DropdownMenuItem<int?>(
+                          value: null,
+                          child: Text('Create New Ledger Entry...'),
+                        ),
+                        ...activeLoans
+                            .where((l) => !l.isCompleted)
+                            .map((l) => DropdownMenuItem<int?>(
+                                  value: l.id,
+                                  child: Text(l.isLent
+                                      ? '${l.contactName} (Debt: -₹${l.remainingBalance.toStringAsFixed(0)})'
+                                      : '${l.contactName} (Debt: ₹${l.remainingBalance.toStringAsFixed(0)})'),
+                                )),
+                      ];
+                      if (controller.selectedDebtId != null && !items.any((item) => item.value == controller.selectedDebtId)) {
+                        try {
+                          final l = activeLoans.firstWhere((loan) => loan.id == controller.selectedDebtId);
+                          items.add(DropdownMenuItem<int?>(
+                            value: l.id,
+                            child: Text(l.isLent
+                                ? '${l.contactName} (Debt: -₹${l.remainingBalance.toStringAsFixed(0)})'
+                                : '${l.contactName} (Debt: ₹${l.remainingBalance.toStringAsFixed(0)})'),
+                          ));
+                        } catch (_) {}
+                      }
+                      return items;
+                    }(),
+                    onChanged: (val) {
+                      controller.selectedDebtId = val;
+                      if (val != null) {
+                        final chosen = activeLoans.firstWhere((l) => l.id == val);
+                        controller.paybackContactController.text = chosen.contactName;
+                      } else {
+                        controller.paybackContactController.clear();
+                      }
+                      onStateChanged();
+                    },
                   ),
-                ),
+                  if (controller.selectedDebtId == null) ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: controller.paybackContactController,
+                      decoration: const InputDecoration(
+                        labelText: 'Contact / Lender Name',
+                        hintText: 'e.g. Papa',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  InkWell(
+                    onTap: () async {
+                      final d = await showDatePicker(
+                        context: context,
+                        initialDate: controller.paybackDate,
+                        firstDate: DateTime.now(),
+                        lastDate: DateTime.now().add(const Duration(days: 3650)),
+                      );
+                      if (d != null) {
+                        controller.paybackDate = d;
+                        onStateChanged();
+                      }
+                    },
+                    child: InputDecorator(
+                      decoration: const InputDecoration(
+                        labelText: 'Expected Payback Date',
+                        border: OutlineInputBorder(),
+                      ),
+                      child: Text(DateFormat('dd MMMM yyyy').format(controller.paybackDate)),
+                    ),
+                  ),
+                ],
               ],
             ],
 
-            // Repayment fields for Expense, Transfer, or Income (if not payback)
+            // Repayment fields for Expense, Transfer, or Income (if not payback and not refund)
             if ((controller.selectedType == 'expense' ||
                 controller.selectedType == 'transfer' ||
-                (controller.selectedType == 'income' && !controller.isPayback)) && !controller.isSplit) ...[
+                (controller.selectedType == 'income' && !controller.isPayback && !controller.isRefund)) && !controller.isSplit) ...[
               if (activeLoans.isNotEmpty) ...[
                 DropdownButtonFormField<int?>(
                   value: controller.selectedDebtId,
@@ -1645,6 +1994,16 @@ Future<void> showTransactionEntryDialog(
         }
       } catch (_) {}
     }
+
+    if (existingTransaction.linkedParentTxId != null) {
+      controller.isRefund = true;
+      controller.selectedRefundTxId = existingTransaction.linkedParentTxId;
+      final allTxs = ref.read(transactionsProvider).valueOrNull ?? [];
+      controller.selectedRefundTx = allTxs.cast<Transaction?>().firstWhere(
+        (t) => t?.id == existingTransaction.linkedParentTxId,
+        orElse: () => null,
+      );
+    }
   }
 
   DateTime selectedDateTime = existingTransaction?.timestamp ?? DateTime.now();
@@ -1730,7 +2089,18 @@ Future<void> showTransactionEntryDialog(
                               child: const Text('Cancel', style: TextStyle(color: Colors.white70)),
                             ),
                             if (existingTransaction == null)
-                              ElevatedButton(
+                              if (existingTransaction != null && existingTransaction.transactionType == 'expense')
+                              TextButton.icon(
+                                onPressed: () async {
+                                  final converted = await ConvertToEmiDialog.show(context, existingTransaction);
+                                  if (converted == true && context.mounted) {
+                                    Navigator.pop(context);
+                                  }
+                                },
+                                icon: const Icon(Icons.calendar_month_rounded, color: AppColors.neonPurple, size: 18),
+                                label: const Text('Convert to EMI', style: TextStyle(color: AppColors.neonPurple)),
+                              ),
+                            ElevatedButton(
                                 onPressed: () async {
                                   final double amount = CalculatorParser.evaluate(controller.amountController.text) ?? 
                                       double.tryParse(controller.amountController.text) ?? 0.0;
@@ -1767,6 +2137,17 @@ Future<void> showTransactionEntryDialog(
                                 },
                                 style: ElevatedButton.styleFrom(backgroundColor: AppColors.neonEmerald),
                                 child: const Text('Save & Add Another', style: TextStyle(color: Colors.black)),
+                              ),
+                            if (existingTransaction != null && existingTransaction.transactionType == 'expense')
+                              TextButton.icon(
+                                onPressed: () async {
+                                  final converted = await ConvertToEmiDialog.show(context, existingTransaction);
+                                  if (converted == true && context.mounted) {
+                                    Navigator.pop(context);
+                                  }
+                                },
+                                icon: const Icon(Icons.calendar_month_rounded, color: AppColors.neonPurple, size: 18),
+                                label: const Text('Convert to EMI', style: TextStyle(color: AppColors.neonPurple)),
                               ),
                             ElevatedButton(
                               onPressed: () async {

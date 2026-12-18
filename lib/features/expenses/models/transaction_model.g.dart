@@ -57,49 +57,59 @@ const TransactionSchema = CollectionSchema(
       name: r'isDeleted',
       type: IsarType.bool,
     ),
-    r'isSplit': PropertySchema(
+    r'isRefund': PropertySchema(
       id: 8,
+      name: r'isRefund',
+      type: IsarType.bool,
+    ),
+    r'isSplit': PropertySchema(
+      id: 9,
       name: r'isSplit',
       type: IsarType.bool,
     ),
     r'linkedLoanId': PropertySchema(
-      id: 9,
+      id: 10,
       name: r'linkedLoanId',
       type: IsarType.long,
     ),
+    r'linkedParentTxId': PropertySchema(
+      id: 11,
+      name: r'linkedParentTxId',
+      type: IsarType.long,
+    ),
     r'parserSource': PropertySchema(
-      id: 10,
+      id: 12,
       name: r'parserSource',
       type: IsarType.string,
     ),
     r'rawMessage': PropertySchema(
-      id: 11,
+      id: 13,
       name: r'rawMessage',
       type: IsarType.string,
     ),
     r'receiptPath': PropertySchema(
-      id: 12,
+      id: 14,
       name: r'receiptPath',
       type: IsarType.string,
     ),
     r'source': PropertySchema(
-      id: 13,
+      id: 15,
       name: r'source',
       type: IsarType.string,
     ),
     r'splitDetails': PropertySchema(
-      id: 14,
+      id: 16,
       name: r'splitDetails',
       type: IsarType.objectList,
       target: r'TransactionSplitDetail',
     ),
     r'timestamp': PropertySchema(
-      id: 15,
+      id: 17,
       name: r'timestamp',
       type: IsarType.dateTime,
     ),
     r'transactionType': PropertySchema(
-      id: 16,
+      id: 18,
       name: r'transactionType',
       type: IsarType.string,
     )
@@ -190,20 +200,22 @@ void _transactionSerialize(
   writer.writeDateTime(offsets[5], object.deletedAt);
   writer.writeString(offsets[6], object.description);
   writer.writeBool(offsets[7], object.isDeleted);
-  writer.writeBool(offsets[8], object.isSplit);
-  writer.writeLong(offsets[9], object.linkedLoanId);
-  writer.writeString(offsets[10], object.parserSource);
-  writer.writeString(offsets[11], object.rawMessage);
-  writer.writeString(offsets[12], object.receiptPath);
-  writer.writeString(offsets[13], object.source);
+  writer.writeBool(offsets[8], object.isRefund);
+  writer.writeBool(offsets[9], object.isSplit);
+  writer.writeLong(offsets[10], object.linkedLoanId);
+  writer.writeLong(offsets[11], object.linkedParentTxId);
+  writer.writeString(offsets[12], object.parserSource);
+  writer.writeString(offsets[13], object.rawMessage);
+  writer.writeString(offsets[14], object.receiptPath);
+  writer.writeString(offsets[15], object.source);
   writer.writeObjectList<TransactionSplitDetail>(
-    offsets[14],
+    offsets[16],
     allOffsets,
     TransactionSplitDetailSchema.serialize,
     object.splitDetails,
   );
-  writer.writeDateTime(offsets[15], object.timestamp);
-  writer.writeString(offsets[16], object.transactionType);
+  writer.writeDateTime(offsets[17], object.timestamp);
+  writer.writeString(offsets[18], object.transactionType);
 }
 
 Transaction _transactionDeserialize(
@@ -222,21 +234,23 @@ Transaction _transactionDeserialize(
   object.description = reader.readString(offsets[6]);
   object.id = id;
   object.isDeleted = reader.readBool(offsets[7]);
-  object.isSplit = reader.readBool(offsets[8]);
-  object.linkedLoanId = reader.readLongOrNull(offsets[9]);
-  object.parserSource = reader.readStringOrNull(offsets[10]);
-  object.rawMessage = reader.readStringOrNull(offsets[11]);
-  object.receiptPath = reader.readStringOrNull(offsets[12]);
-  object.source = reader.readString(offsets[13]);
+  object.isRefund = reader.readBool(offsets[8]);
+  object.isSplit = reader.readBool(offsets[9]);
+  object.linkedLoanId = reader.readLongOrNull(offsets[10]);
+  object.linkedParentTxId = reader.readLongOrNull(offsets[11]);
+  object.parserSource = reader.readStringOrNull(offsets[12]);
+  object.rawMessage = reader.readStringOrNull(offsets[13]);
+  object.receiptPath = reader.readStringOrNull(offsets[14]);
+  object.source = reader.readString(offsets[15]);
   object.splitDetails = reader.readObjectList<TransactionSplitDetail>(
-        offsets[14],
+        offsets[16],
         TransactionSplitDetailSchema.deserialize,
         allOffsets,
         TransactionSplitDetail(),
       ) ??
       [];
-  object.timestamp = reader.readDateTime(offsets[15]);
-  object.transactionType = reader.readString(offsets[16]);
+  object.timestamp = reader.readDateTime(offsets[17]);
+  object.transactionType = reader.readString(offsets[18]);
   return object;
 }
 
@@ -266,16 +280,20 @@ P _transactionDeserializeProp<P>(
     case 8:
       return (reader.readBool(offset)) as P;
     case 9:
-      return (reader.readLongOrNull(offset)) as P;
+      return (reader.readBool(offset)) as P;
     case 10:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readLongOrNull(offset)) as P;
     case 11:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readLongOrNull(offset)) as P;
     case 12:
       return (reader.readStringOrNull(offset)) as P;
     case 13:
-      return (reader.readString(offset)) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 14:
+      return (reader.readStringOrNull(offset)) as P;
+    case 15:
+      return (reader.readString(offset)) as P;
+    case 16:
       return (reader.readObjectList<TransactionSplitDetail>(
             offset,
             TransactionSplitDetailSchema.deserialize,
@@ -283,9 +301,9 @@ P _transactionDeserializeProp<P>(
             TransactionSplitDetail(),
           ) ??
           []) as P;
-    case 15:
+    case 17:
       return (reader.readDateTime(offset)) as P;
-    case 16:
+    case 18:
       return (reader.readString(offset)) as P;
     default:
       throw IsarError('Unknown property with id $propertyId');
@@ -1315,6 +1333,16 @@ extension TransactionQueryFilter
     });
   }
 
+  QueryBuilder<Transaction, Transaction, QAfterFilterCondition> isRefundEqualTo(
+      bool value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'isRefund',
+        value: value,
+      ));
+    });
+  }
+
   QueryBuilder<Transaction, Transaction, QAfterFilterCondition> isSplitEqualTo(
       bool value) {
     return QueryBuilder.apply(this, (query) {
@@ -1391,6 +1419,80 @@ extension TransactionQueryFilter
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(FilterCondition.between(
         property: r'linkedLoanId',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+      ));
+    });
+  }
+
+  QueryBuilder<Transaction, Transaction, QAfterFilterCondition>
+      linkedParentTxIdIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNull(
+        property: r'linkedParentTxId',
+      ));
+    });
+  }
+
+  QueryBuilder<Transaction, Transaction, QAfterFilterCondition>
+      linkedParentTxIdIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNotNull(
+        property: r'linkedParentTxId',
+      ));
+    });
+  }
+
+  QueryBuilder<Transaction, Transaction, QAfterFilterCondition>
+      linkedParentTxIdEqualTo(int? value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'linkedParentTxId',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<Transaction, Transaction, QAfterFilterCondition>
+      linkedParentTxIdGreaterThan(
+    int? value, {
+    bool include = false,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'linkedParentTxId',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<Transaction, Transaction, QAfterFilterCondition>
+      linkedParentTxIdLessThan(
+    int? value, {
+    bool include = false,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'linkedParentTxId',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<Transaction, Transaction, QAfterFilterCondition>
+      linkedParentTxIdBetween(
+    int? lower,
+    int? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'linkedParentTxId',
         lower: lower,
         includeLower: includeLower,
         upper: upper,
@@ -2390,6 +2492,18 @@ extension TransactionQuerySortBy
     });
   }
 
+  QueryBuilder<Transaction, Transaction, QAfterSortBy> sortByIsRefund() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'isRefund', Sort.asc);
+    });
+  }
+
+  QueryBuilder<Transaction, Transaction, QAfterSortBy> sortByIsRefundDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'isRefund', Sort.desc);
+    });
+  }
+
   QueryBuilder<Transaction, Transaction, QAfterSortBy> sortByIsSplit() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'isSplit', Sort.asc);
@@ -2412,6 +2526,20 @@ extension TransactionQuerySortBy
       sortByLinkedLoanIdDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'linkedLoanId', Sort.desc);
+    });
+  }
+
+  QueryBuilder<Transaction, Transaction, QAfterSortBy>
+      sortByLinkedParentTxId() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'linkedParentTxId', Sort.asc);
+    });
+  }
+
+  QueryBuilder<Transaction, Transaction, QAfterSortBy>
+      sortByLinkedParentTxIdDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'linkedParentTxId', Sort.desc);
     });
   }
 
@@ -2602,6 +2730,18 @@ extension TransactionQuerySortThenBy
     });
   }
 
+  QueryBuilder<Transaction, Transaction, QAfterSortBy> thenByIsRefund() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'isRefund', Sort.asc);
+    });
+  }
+
+  QueryBuilder<Transaction, Transaction, QAfterSortBy> thenByIsRefundDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'isRefund', Sort.desc);
+    });
+  }
+
   QueryBuilder<Transaction, Transaction, QAfterSortBy> thenByIsSplit() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'isSplit', Sort.asc);
@@ -2624,6 +2764,20 @@ extension TransactionQuerySortThenBy
       thenByLinkedLoanIdDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'linkedLoanId', Sort.desc);
+    });
+  }
+
+  QueryBuilder<Transaction, Transaction, QAfterSortBy>
+      thenByLinkedParentTxId() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'linkedParentTxId', Sort.asc);
+    });
+  }
+
+  QueryBuilder<Transaction, Transaction, QAfterSortBy>
+      thenByLinkedParentTxIdDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'linkedParentTxId', Sort.desc);
     });
   }
 
@@ -2758,6 +2912,12 @@ extension TransactionQueryWhereDistinct
     });
   }
 
+  QueryBuilder<Transaction, Transaction, QDistinct> distinctByIsRefund() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'isRefund');
+    });
+  }
+
   QueryBuilder<Transaction, Transaction, QDistinct> distinctByIsSplit() {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'isSplit');
@@ -2767,6 +2927,13 @@ extension TransactionQueryWhereDistinct
   QueryBuilder<Transaction, Transaction, QDistinct> distinctByLinkedLoanId() {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'linkedLoanId');
+    });
+  }
+
+  QueryBuilder<Transaction, Transaction, QDistinct>
+      distinctByLinkedParentTxId() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'linkedParentTxId');
     });
   }
 
@@ -2870,6 +3037,12 @@ extension TransactionQueryProperty
     });
   }
 
+  QueryBuilder<Transaction, bool, QQueryOperations> isRefundProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'isRefund');
+    });
+  }
+
   QueryBuilder<Transaction, bool, QQueryOperations> isSplitProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'isSplit');
@@ -2879,6 +3052,12 @@ extension TransactionQueryProperty
   QueryBuilder<Transaction, int?, QQueryOperations> linkedLoanIdProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'linkedLoanId');
+    });
+  }
+
+  QueryBuilder<Transaction, int?, QQueryOperations> linkedParentTxIdProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'linkedParentTxId');
     });
   }
 

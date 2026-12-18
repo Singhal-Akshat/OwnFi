@@ -96,7 +96,7 @@ final netWorthProvider = AutoDisposeProvider<double>.internal(
 
 typedef NetWorthRef = AutoDisposeProviderRef<double>;
 String _$monthlyCategoryDistributionHash() =>
-    r'4b387aa5fb5882831effbb2fd8199d2d582fea10';
+    r'23e447e912466d6c244da76f7512ac93dd70490f';
 
 /// Copied from Dart SDK
 class _SystemHash {
@@ -266,7 +266,7 @@ class _MonthlyCategoryDistributionProviderElement
   String get type => (origin as MonthlyCategoryDistributionProvider).type;
 }
 
-String _$monthlyCashFlowHash() => r'72c24956b123f1c0e36a8d196940623a9c8780df';
+String _$monthlyCashFlowHash() => r'6768d2ba40208f92314f70f6bf6ccaa5683bacce';
 
 /// See also [monthlyCashFlow].
 @ProviderFor(monthlyCashFlow)
@@ -552,7 +552,7 @@ final filteredTransactionsProvider =
 
 typedef FilteredTransactionsRef
     = AutoDisposeProviderRef<AsyncValue<List<Transaction>>>;
-String _$transactionsHash() => r'7c22b4c628bd34d3bf4d198355339f65c16ac7ed';
+String _$transactionsHash() => r'e046b9cc280aecf88e2364f2db21c676a9e144cd';
 
 /// See also [Transactions].
 @ProviderFor(Transactions)

@@ -160,7 +160,30 @@ class NfcCardReaderService {
       var card = _extractCardFromBytes(selectResponse);
       if (card != null) return card;
 
-      // Scan common records (SFI 1 to 4, records 1 to 5)
+      // Send GET PROCESSING OPTIONS (GPO) — required by Mastercard & RuPay
+      final gpoCommand = _buildGpoCommand(selectResponse);
+      try {
+        final gpoResponse = await isoDep.transceive(data: Uint8List.fromList(gpoCommand));
+        card = _extractCardFromBytes(gpoResponse);
+        if (card != null) return card;
+
+        final aflEntries = _parseAfl(gpoResponse);
+        for (final entry in aflEntries) {
+          final p2 = (entry.$1 << 3) | 0x04;
+          for (int record = entry.$2; record <= entry.$3; record++) {
+            final readCommand = [0x00, 0xB2, record, p2, 0x00];
+            try {
+              final recordResponse = await isoDep.transceive(data: Uint8List.fromList(readCommand));
+              card = _extractCardFromBytes(recordResponse);
+              if (card != null) return card;
+            } catch (_) {}
+          }
+        }
+      } catch (_) {
+        // GPO failed or unsupported; fall back to brute-force SFI scan
+      }
+
+      // Fallback: Scan common records (SFI 1 to 4, records 1 to 5)
       // Read Record APDU: 00 B2 [Record] [SFI << 3 | 0x04] 00
       for (int sfi = 1; sfi <= 4; sfi++) {
         final p2 = (sfi << 3) | 0x04;
@@ -177,6 +200,91 @@ class NfcCardReaderService {
       }
     } catch (_) {
       // AID select failed
+    }
+    return null;
+  }
+
+  /// Builds a GET PROCESSING OPTIONS (80 A8) APDU, populating PDOL (9F38) if requested.
+  List<int> _buildGpoCommand(Uint8List selectResponse) {
+    final pdol = _findTlvValue(selectResponse, 0x9F, 0x38);
+    if (pdol == null || pdol.isEmpty) {
+      return [0x80, 0xA8, 0x00, 0x00, 0x02, 0x83, 0x00, 0x00];
+    }
+
+    final pdolData = <int>[];
+    int i = 0;
+    while (i < pdol.length) {
+      final tag1 = pdol[i++];
+      int? tag2;
+      if ((tag1 & 0x1F) == 0x1F && i < pdol.length) {
+        tag2 = pdol[i++];
+      }
+      if (i >= pdol.length) break;
+      final len = pdol[i++];
+
+      if (tag1 == 0x9F && tag2 == 0x66 && len == 4) {
+        // TTQ: Contactless EMV + MSD supported
+        pdolData.addAll([0xF6, 0x20, 0x40, 0x00]);
+      } else if ((tag1 == 0x9F && tag2 == 0x1A && len == 2) ||
+          (tag1 == 0x5F && tag2 == 0x2A && len == 2)) {
+        // Country / Currency code: India / INR (0356)
+        pdolData.addAll([0x03, 0x56]);
+      } else {
+        pdolData.addAll(List<int>.filled(len, 0x00));
+      }
+    }
+
+    final dataField = [0x83, pdolData.length, ...pdolData];
+    return [0x80, 0xA8, 0x00, 0x00, dataField.length, ...dataField, 0x00];
+  }
+
+  /// Extracts Application File Locator (AFL) entries as (sfi, firstRecord, lastRecord).
+  List<(int, int, int)> _parseAfl(Uint8List gpoResponse) {
+    final entries = <(int, int, int)>[];
+    if (gpoResponse.length < 4) return entries;
+
+    Uint8List? aflBytes;
+    if (gpoResponse[0] == 0x80) {
+      // Format 1: 80 [len] [2-byte AIP] [AFL...]
+      final len = gpoResponse[1];
+      if (gpoResponse.length >= 2 + len && len > 2) {
+        aflBytes = gpoResponse.sublist(4, 2 + len);
+      }
+    } else if (gpoResponse[0] == 0x77) {
+      // Format 2: 77 [len] ... 94 [aflLen] [AFL...]
+      aflBytes = _findTlvValue(gpoResponse, 0x94, null);
+    }
+
+    if (aflBytes == null) return entries;
+    for (int i = 0; i + 3 < aflBytes.length; i += 4) {
+      final sfi = aflBytes[i] >> 3;
+      final firstRec = aflBytes[i + 1];
+      final lastRec = aflBytes[i + 2];
+      if (sfi > 0 && firstRec > 0 && lastRec >= firstRec) {
+        entries.add((sfi, firstRec, lastRec));
+      }
+    }
+    return entries;
+  }
+
+  /// Finds the value bytes for a 1-byte or 2-byte TLV tag.
+  Uint8List? _findTlvValue(Uint8List data, int tag1, int? tag2) {
+    for (int i = 0; i < data.length - 2; i++) {
+      if (tag2 == null) {
+        if (data[i] == tag1) {
+          final len = data[i + 1];
+          if (i + 2 + len <= data.length) {
+            return data.sublist(i + 2, i + 2 + len);
+          }
+        }
+      } else {
+        if (i + 3 < data.length && data[i] == tag1 && data[i + 1] == tag2) {
+          final len = data[i + 2];
+          if (i + 3 + len <= data.length) {
+            return data.sublist(i + 3, i + 3 + len);
+          }
+        }
+      }
     }
     return null;
   }

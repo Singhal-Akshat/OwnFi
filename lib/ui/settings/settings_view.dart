@@ -42,6 +42,7 @@ import 'widgets/imap_config_dialog.dart';
 import 'widgets/sms_lookback_dialog.dart';
 import 'widgets/manage_passwords_dialog.dart';
 import 'widgets/huggingface_dialog.dart';
+import 'statement_import_page.dart';
 import 'widgets/clear_data_dialog.dart';
 import 'widgets/webdav_sync_dialog.dart';
 import 'widgets/skipped_messages_log_dialog.dart';
@@ -182,6 +183,28 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                     color: AppColors.textSecondary,
                   ),
                   onTap: () => ManagePasswordsDialog.show(context),
+                ),
+                const Divider(height: 1, color: AppColors.glassBorder),
+                ListTile(
+                  title: const Text(
+                    'Statement Import & Verify',
+                    style: TextStyle(fontSize: 14),
+                  ),
+                  subtitle: const Text(
+                    'Upload PDF statements to verify or import missing transactions',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  trailing: const Icon(
+                    Icons.picture_as_pdf_outlined,
+                    size: 20,
+                    color: AppColors.neonTeal,
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const StatementImportPage()),
+                  ),
                 ),
                 const Divider(height: 1, color: AppColors.glassBorder),
                 ListTile(

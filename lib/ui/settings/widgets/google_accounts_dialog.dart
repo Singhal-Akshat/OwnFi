@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:my_personal_tracker/core/theme.dart';
 import 'package:my_personal_tracker/core/database_service.dart';
 import 'package:my_personal_tracker/core/providers.dart';
+import 'package:my_personal_tracker/core/sync/drive_backup_service.dart';
 import 'package:my_personal_tracker/core/sync/google_auth_manager.dart';
 
 class GoogleAccountsDialog extends ConsumerStatefulWidget {
@@ -243,7 +244,72 @@ class _GoogleAccountsDialogState extends ConsumerState<GoogleAccountsDialog> {
                                 final loanNotifier = ref.read(loansProvider.notifier);
                                 final holdingNotifier = ref.read(holdingsProvider.notifier);
 
-                                final error = await driveBackup.restoreFromCloud(dbService);
+                                final backups = await driveBackup.listBackups();
+                                if (!context.mounted) return;
+                                if (backups.isEmpty) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('No backup file found on Google Drive.'),
+                                      backgroundColor: Colors.redAccent,
+                                    ),
+                                  );
+                                  return;
+                                }
+
+                                final selected = await showDialog<DriveBackupEntry>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    backgroundColor: const Color(0xFF1A1F2E),
+                                    title: const Text(
+                                      'Select Backup to Restore',
+                                      style: TextStyle(color: Colors.white),
+                                    ),
+                                    content: SizedBox(
+                                      width: double.maxFinite,
+                                      child: ListView.separated(
+                                        shrinkWrap: true,
+                                        itemCount: backups.length,
+                                        separatorBuilder: (_, __) => const Divider(color: Colors.white12),
+                                        itemBuilder: (_, i) {
+                                          final entry = backups[i];
+                                          final local = entry.modifiedTime.toLocal();
+                                          final dateStr =
+                                              '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')} '
+                                              '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+                                          final sizeStr = entry.sizeBytes != null
+                                              ? '${(entry.sizeBytes! / (1024 * 1024)).toStringAsFixed(2)} MB'
+                                              : 'Unknown size';
+                                          return ListTile(
+                                            leading: const Icon(Icons.backup_rounded, color: AppColors.neonTeal),
+                                            title: Text(
+                                              i == 0 ? '$dateStr (Latest)' : dateStr,
+                                              style: const TextStyle(color: Colors.white),
+                                            ),
+                                            subtitle: Text(
+                                              sizeStr,
+                                              style: const TextStyle(color: Colors.white60, fontSize: 12),
+                                            ),
+                                            onTap: () => Navigator.of(ctx).pop(entry),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.of(ctx).pop(),
+                                        child: const Text('Cancel'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+
+                                if (selected == null) return;
+
+                                final error = await driveBackup.restoreFromCloud(
+                                  dbService,
+                                  fileId: selected.id,
+                                  isEncrypted: selected.isEncrypted,
+                                );
                                 if (error == null) {
                                   txNotifier.loadTransactions();
                                   cardNotifier.loadCreditCards();

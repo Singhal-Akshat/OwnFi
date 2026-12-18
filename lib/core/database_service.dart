@@ -447,7 +447,7 @@ class DatabaseService {
                 if (card != null) {
                   if (oldTx.transactionType == 'expense') {
                     card.balance -= oldTx.amount;
-                  } else if (oldTx.transactionType == 'transfer') {
+                  } else if (oldTx.transactionType == 'transfer' || oldTx.transactionType == 'income') {
                     card.balance += oldTx.amount;
                   }
                   await isar.creditCards.put(card);
@@ -569,7 +569,7 @@ class DatabaseService {
             if (card != null) {
               if (transaction.transactionType == 'expense') {
                 card.balance += transaction.amount;
-              } else if (transaction.transactionType == 'transfer') {
+              } else if (transaction.transactionType == 'transfer' || transaction.transactionType == 'income') {
                 card.balance -= transaction.amount;
               }
               await isar.creditCards.put(card);

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_gemma/flutter_gemma.dart';
+import '../../../core/utils/gemma_initializer.dart';
 import '../../../services/model_repository.dart';
 import '../../../services/model_downloader.dart';
 import 'quant_forecast_service.dart';
@@ -93,6 +94,7 @@ Provide a concise, professional financial assessment in 2-3 paragraphs. Discuss 
     }
 
     try {
+      await GemmaInitializer.ensureInitialized();
       if (!FlutterGemma.hasActiveModel()) {
         await FlutterGemma.installModel(
           modelType: ModelType.gemmaIt,

@@ -1510,6 +1510,7 @@ void showSyncReviewDialog(
 
                                         setState(() {
                                           skippedCount++;
+                                          lastInitializedIndex = null;
                                           if (reviewingRejected) {
                                             processedIndices.add(activeIndex);
                                             editingRejectedIndex = null;
@@ -1522,6 +1523,7 @@ void showSyncReviewDialog(
                                           item['isSkipped'] = true;
                                           rejectedItems.add(item);
                                           validItems.remove(item);
+                                          lastInitializedIndex = null;
                                         });
                                       }
                                     },
@@ -1550,6 +1552,7 @@ void showSyncReviewDialog(
                                       parser.logDebug('Approve clicked for index $activeIndex. Parsed: Amount=$amt, Merchant="$merchant", Type="${controller.selectedType}", Category="${controller.selectedCategory}", Account="${controller.selectedAccount}", Source="${geminiResult != null ? "gemini" : "regex"}". Raw body: "$rawBody"');
                                       setState(() {
                                         importedCount++;
+                                        lastInitializedIndex = null;
                                         if (reviewingRejected) {
                                           processedIndices.add(activeIndex);
                                           editingRejectedIndex = null;
