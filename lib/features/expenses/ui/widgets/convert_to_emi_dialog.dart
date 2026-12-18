@@ -36,7 +36,7 @@ class _ConvertToEmiDialogState extends ConsumerState<ConvertToEmiDialog> {
   }
 
   void _applyBankDefaults() {
-    final name = widget.transaction.accountName.toLowerCase();
+    final name = (widget.transaction.accountName ?? '').toLowerCase();
     if (name.contains('hdfc')) {
       _feeController.text = '299';
       _rateController.text = '15.0';
