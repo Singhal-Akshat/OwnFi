@@ -1832,8 +1832,8 @@ class TransactionFormFields extends ConsumerWidget {
                       final result = await fp.FilePicker.pickFiles(
                         type: fp.FileType.image,
                       );
-                      if (result != null && result.files.single.path != null) {
-                        final path = result.files.single.path!;
+                      if (result.isNotEmpty && result.single.path != null) {
+                        final path = result.single.path!;
                         controller.selectedReceiptPath = path;
                         
                         // Parse OCR details from receipt

@@ -633,15 +633,15 @@ class _InvestmentsViewState extends ConsumerState<InvestmentsView>
 
   Future<void> _pickAndParseFile(BuildContext context, String broker) async {
     try {
-      FilePickerResult? result = await FilePicker.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['csv', 'xlsx', 'xls'],
       );
 
-      if (result == null || result.files.isEmpty) return;
+      if (result.isEmpty) return;
 
-      final file = result.files.first;
-      Uint8List? fileBytes = file.bytes;
+      final file = result.first;
+      Uint8List? fileBytes = file.path != null ? await File(file.path!).readAsBytes() : null;
 
       if (fileBytes == null && file.path != null) {
         fileBytes = await File(file.path!).readAsBytes();

@@ -55,13 +55,15 @@ class StatementImportPage extends ConsumerStatefulWidget {
   const StatementImportPage({super.key});
 
   @override
-  ConsumerState<StatementImportPage> createState() => _StatementImportPageState();
+  ConsumerState<StatementImportPage> createState() =>
+      _StatementImportPageState();
 }
 
 class _StatementImportPageState extends ConsumerState<StatementImportPage> {
   bool _isLoading = false;
   String? _fileName;
   String? _error;
+  String? _rawExtractedText;
   List<StatementLineItem> _items = [];
 
   Future<List<String>> _getSavedPasswords() async {
@@ -71,7 +73,10 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is List) {
-        return decoded.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
+        return decoded
+            .map((e) => e.toString())
+            .where((e) => e.isNotEmpty)
+            .toList();
       }
     } catch (_) {}
     return [];
@@ -93,7 +98,10 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1A1F2E),
-        title: const Text('PDF Password Required', style: TextStyle(color: Colors.white)),
+        title: const Text(
+          'PDF Password Required',
+          style: TextStyle(color: Colors.white),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -105,11 +113,16 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
                 decoration: BoxDecoration(
                   color: AppColors.neonTeal.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppColors.neonTeal.withValues(alpha: 0.3)),
+                  border: Border.all(
+                    color: AppColors.neonTeal.withValues(alpha: 0.3),
+                  ),
                 ),
                 child: Text(
                   'Hint from email:\n$hint',
-                  style: const TextStyle(color: AppColors.neonTeal, fontSize: 12),
+                  style: const TextStyle(
+                    color: AppColors.neonTeal,
+                    fontSize: 12,
+                  ),
                 ),
               ),
             ],
@@ -125,11 +138,19 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
           ElevatedButton(
             onPressed: () => Navigator.of(ctx).pop(ctrl.text),
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.neonTeal),
-            child: const Text('Unlock & Save', style: TextStyle(color: Colors.black)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.neonTeal,
+            ),
+            child: const Text(
+              'Unlock & Save',
+              style: TextStyle(color: Colors.black),
+            ),
           ),
         ],
       ),
@@ -148,13 +169,13 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
         type: FileType.custom,
         allowedExtensions: ['pdf'],
       );
-      if (result == null || result.files.single.path == null) {
+      if (result.isEmpty || result.single.path == null) {
         setState(() => _isLoading = false);
         return;
       }
 
-      final file = File(result.files.single.path!);
-      _fileName = result.files.single.name;
+      final file = File(result.single.path!);
+      _fileName = result.single.name;
       final bytes = await file.readAsBytes();
       await _processPdfBytes(bytes);
     } catch (e) {
@@ -178,7 +199,9 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
         } catch (_) {}
       }
       if (doc == null && mounted) {
-        final manualPwd = await _askPasswordDialog(hint: passwordHint);
+        final manualPwd = (await _askPasswordDialog(
+          hint: passwordHint,
+        ))?.trim();
         if (manualPwd != null && manualPwd.isNotEmpty) {
           doc = PdfDocument(inputBytes: bytes, password: manualPwd);
           await _savePassword(manualPwd);
@@ -188,7 +211,8 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
 
     if (doc == null) {
       setState(() {
-        _error = 'Could not unlock PDF. Check your password in Settings → Manage PDF Passwords.';
+        _error =
+            'Could not unlock PDF. Check your password in Settings → Manage PDF Passwords.';
         _isLoading = false;
       });
       return;
@@ -222,6 +246,7 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
     }).toList();
 
     setState(() {
+      _rawExtractedText = text;
       _items = reconciled;
       _isLoading = false;
     });
@@ -245,14 +270,25 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
         collect(p);
       }
     }
+
     collect(msg.payload);
 
     var text = plainBuf.toString().trim();
     if (text.isEmpty && htmlBuf.isNotEmpty) {
       text = htmlBuf
           .toString()
-          .replaceAll(RegExp(r'<style[^>]*>.*?</style>', dotAll: true, caseSensitive: false), ' ')
-          .replaceAll(RegExp(r'<br\s*/?>|</p>|</div>|</tr>|</li>', caseSensitive: false), '\n')
+          .replaceAll(
+            RegExp(
+              r'<style[^>]*>.*?</style>',
+              dotAll: true,
+              caseSensitive: false,
+            ),
+            ' ',
+          )
+          .replaceAll(
+            RegExp(r'<br\s*/?>|</p>|</div>|</tr>|</li>', caseSensitive: false),
+            '\n',
+          )
           .replaceAll(RegExp(r'<[^>]+>'), ' ')
           .replaceAll('&nbsp;', ' ')
           .replaceAll('&amp;', '&');
@@ -300,7 +336,9 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
       final found = <_GmailStatementAttachment>[];
       final seenKeys = <String>{};
       for (final acc in accounts) {
-        final client = await auth.getHttpClient(acc, [gmail.GmailApi.gmailReadonlyScope]);
+        final client = await auth.getHttpClient(acc, [
+          gmail.GmailApi.gmailReadonlyScope,
+        ]);
         if (client == null) continue;
         final gmailApi = gmail.GmailApi(client);
         final list = await gmailApi.users.messages.list(
@@ -311,19 +349,25 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
         for (final m in list.messages ?? []) {
           if (m.id == null) continue;
           final full = await gmailApi.users.messages.get('me', m.id!);
-          final subject = full.payload?.headers?.firstWhere(
-                (h) => h.name?.toLowerCase() == 'subject',
-                orElse: () => gmail.MessagePartHeader(),
-              ).value ??
+          final subject =
+              full.payload?.headers
+                  ?.firstWhere(
+                    (h) => h.name?.toLowerCase() == 'subject',
+                    orElse: () => gmail.MessagePartHeader(),
+                  )
+                  .value ??
               'Statement';
-          final internalMs = int.tryParse(full.internalDate ?? '') ?? DateTime.now().millisecondsSinceEpoch;
+          final internalMs =
+              int.tryParse(full.internalDate ?? '') ??
+              DateTime.now().millisecondsSinceEpoch;
           final date = DateTime.fromMillisecondsSinceEpoch(internalMs);
           final hint = _extractPasswordHint(full);
 
           void findPdfParts(gmail.MessagePart? part) {
             if (part == null) return;
             final fname = part.filename ?? '';
-            if (fname.toLowerCase().endsWith('.pdf') && part.body?.attachmentId != null) {
+            if (fname.toLowerCase().endsWith('.pdf') &&
+                part.body?.attachmentId != null) {
               if (seenKeys.add('${m.id}|$fname')) {
                 found.add(
                   _GmailStatementAttachment(
@@ -342,6 +386,7 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
               findPdfParts(p);
             }
           }
+
           findPdfParts(full.payload);
         }
       }
@@ -349,14 +394,28 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
       if (!mounted) return;
       if (found.isEmpty) {
         setState(() {
-          _error = 'No PDF statement attachments found in linked Gmail accounts.';
+          _error =
+              'No PDF statement attachments found in linked Gmail accounts.';
           _isLoading = false;
         });
         return;
       }
 
       found.sort((a, b) => b.date.compareTo(a.date));
-      const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const monthNames = [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
+      ];
       final monthKeys = <String>[];
       for (final att in found) {
         final key = '${monthNames[att.date.month - 1]} ${att.date.year}';
@@ -370,10 +429,19 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
           builder: (ctx, setDialogState) {
             final filtered = selectedMonth == 'All'
                 ? found
-                : found.where((att) => '${monthNames[att.date.month - 1]} ${att.date.year}' == selectedMonth).toList();
+                : found
+                      .where(
+                        (att) =>
+                            '${monthNames[att.date.month - 1]} ${att.date.year}' ==
+                            selectedMonth,
+                      )
+                      .toList();
             return AlertDialog(
               backgroundColor: const Color(0xFF1A1F2E),
-              title: const Text('Select Statement from Gmail', style: TextStyle(color: Colors.white)),
+              title: const Text(
+                'Select Statement from Gmail',
+                style: TextStyle(color: Colors.white),
+              ),
               content: SizedBox(
                 width: double.maxFinite,
                 child: Column(
@@ -391,14 +459,17 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
                               label: Text(
                                 mKey,
                                 style: TextStyle(
-                                  color: isSelected ? Colors.black : Colors.white70,
+                                  color: isSelected
+                                      ? Colors.black
+                                      : Colors.white70,
                                   fontSize: 12,
                                 ),
                               ),
                               selected: isSelected,
                               selectedColor: AppColors.neonTeal,
                               backgroundColor: Colors.white10,
-                              onSelected: (_) => setDialogState(() => selectedMonth = mKey),
+                              onSelected: (_) =>
+                                  setDialogState(() => selectedMonth = mKey),
                             ),
                           );
                         }).toList(),
@@ -409,15 +480,34 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
                       child: ListView.separated(
                         shrinkWrap: true,
                         itemCount: filtered.length,
-                        separatorBuilder: (_, __) => const Divider(color: Colors.white12),
+                        separatorBuilder: (_, __) =>
+                            const Divider(color: Colors.white12),
                         itemBuilder: (_, i) {
                           final att = filtered[i];
                           final d = att.date;
-                          final dateStr = '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+                          final dateStr =
+                              '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
                           return ListTile(
-                            leading: const Icon(Icons.picture_as_pdf_rounded, color: AppColors.neonTeal),
-                            title: Text(att.subject, style: const TextStyle(color: Colors.white, fontSize: 13), maxLines: 2, overflow: TextOverflow.ellipsis),
-                            subtitle: Text('$dateStr • ${att.filename}', style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                            leading: const Icon(
+                              Icons.picture_as_pdf_rounded,
+                              color: AppColors.neonTeal,
+                            ),
+                            title: Text(
+                              att.subject,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              '$dateStr • ${att.filename}',
+                              style: const TextStyle(
+                                color: Colors.white60,
+                                fontSize: 11,
+                              ),
+                            ),
                             onTap: () => Navigator.of(ctx).pop(att),
                           );
                         },
@@ -427,7 +517,10 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
                 ),
               ),
               actions: [
-                TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Cancel'),
+                ),
               ],
             );
           },
@@ -440,7 +533,9 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
       }
 
       _fileName = picked.filename;
-      final client = await auth.getHttpClient(picked.account, [gmail.GmailApi.gmailReadonlyScope]);
+      final client = await auth.getHttpClient(picked.account, [
+        gmail.GmailApi.gmailReadonlyScope,
+      ]);
       if (client == null) {
         setState(() {
           _error = 'Could not authenticate Gmail client.';
@@ -449,7 +544,11 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
         return;
       }
       final gmailApi = gmail.GmailApi(client);
-      final attachment = await gmailApi.users.messages.attachments.get('me', picked.messageId, picked.attachmentId);
+      final attachment = await gmailApi.users.messages.attachments.get(
+        'me',
+        picked.messageId,
+        picked.attachmentId,
+      );
       final bytes = Uint8List.fromList(base64Url.decode(attachment.data!));
       await _processPdfBytes(bytes, passwordHint: picked.passwordHint);
     } catch (e) {
@@ -463,12 +562,13 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
   List<StatementLineItem> _parseStatementLines(String text) {
     final results = <StatementLineItem>[];
     final lines = text.split(RegExp(r'\r?\n'));
+    // Matches: DD/MM/YYYY (optional time) <description> <amount with .XX> (optional CR/DR)
     final lineRegex = RegExp(
-      r'(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s+(.+?)\s+([\d,]+\.\d{2})\s*(CR|DR|Cr|Dr)?$',
+      r'^(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?\s+(.+?)\s+(?:₹|Rs\.?\s*)?([\d,]+\.\d{2})\s*(CR|DR|Cr|Dr|C|D)?(?:\s+[\d,]+\.\d{2})?$',
     );
 
     for (final raw in lines) {
-      final line = raw.trim();
+      final line = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
       final m = lineRegex.firstMatch(line);
       if (m == null) continue;
 
@@ -486,7 +586,7 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
           date: date,
           description: desc,
           amount: amount,
-          isCredit: crDr == 'CR',
+          isCredit: crDr == 'CR' || crDr == 'C',
         ),
       );
     }
@@ -563,22 +663,40 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
                 Expanded(
                   child: ElevatedButton.icon(
                     onPressed: _isLoading ? null : _fetchFromGmail,
-                    icon: const Icon(Icons.email_outlined, color: Colors.black, size: 18),
+                    icon: const Icon(
+                      Icons.email_outlined,
+                      color: Colors.black,
+                      size: 18,
+                    ),
                     label: Text(
                       _isLoading ? 'Working...' : 'Fetch from Gmail',
-                      style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 13),
+                      style: const TextStyle(
+                        color: Colors.black,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
                     ),
-                    style: ElevatedButton.styleFrom(backgroundColor: AppColors.neonTeal),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.neonTeal,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: OutlinedButton.icon(
                     onPressed: _isLoading ? null : _pickAndParsePdf,
-                    icon: const Icon(Icons.upload_file_rounded, color: AppColors.neonTeal, size: 18),
+                    icon: const Icon(
+                      Icons.upload_file_rounded,
+                      color: AppColors.neonTeal,
+                      size: 18,
+                    ),
                     label: const Text(
                       'Upload PDF',
-                      style: TextStyle(color: AppColors.neonTeal, fontWeight: FontWeight.bold, fontSize: 13),
+                      style: TextStyle(
+                        color: AppColors.neonTeal,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
                     ),
                   ),
                 ),
@@ -586,11 +704,86 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
             ),
             if (_fileName != null) ...[
               const SizedBox(height: 8),
-              Text('File: $_fileName', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(
+                'File: $_fileName',
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
             ],
             if (_error != null) ...[
               const SizedBox(height: 12),
               Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+            ],
+            if (!_isLoading &&
+                _error == null &&
+                _rawExtractedText != null &&
+                _items.isEmpty) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'PDF unlocked, but no standard transaction lines matched.',
+                      style: TextStyle(
+                        color: Colors.amber,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Extracted ${_rawExtractedText!.length} characters. Tap below to inspect the text format.',
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: () {
+                        showDialog(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            backgroundColor: const Color(0xFF1A1F2E),
+                            title: const Text(
+                              'Extracted PDF Text',
+                              style: TextStyle(color: Colors.white),
+                            ),
+                            content: SizedBox(
+                              width: double.maxFinite,
+                              height: 360,
+                              child: SingleChildScrollView(
+                                child: SelectableText(
+                                  _rawExtractedText!,
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.of(ctx).pop(),
+                                child: const Text('Close'),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                      child: const Text(
+                        'View Extracted Text',
+                        style: TextStyle(color: AppColors.neonTeal),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
             if (_items.isNotEmpty) ...[
               const SizedBox(height: 12),
@@ -599,12 +792,18 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
                 children: [
                   Text(
                     'Verified: $matchedCount  •  Missing: ${missingItems.length}',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                   if (missingItems.isNotEmpty)
                     TextButton(
                       onPressed: () => _importMissing(missingItems),
-                      child: const Text('Import All Missing', style: TextStyle(color: AppColors.neonEmerald)),
+                      child: const Text(
+                        'Import All Missing',
+                        style: TextStyle(color: AppColors.neonEmerald),
+                      ),
                     ),
                 ],
               ),
@@ -612,25 +811,42 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
               Expanded(
                 child: ListView.separated(
                   itemCount: _items.length,
-                  separatorBuilder: (_, __) => const Divider(color: Colors.white12),
+                  separatorBuilder: (_, __) =>
+                      const Divider(color: Colors.white12),
                   itemBuilder: (_, i) {
                     final item = _items[i];
                     final d = item.date;
-                    final dateStr = '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+                    final dateStr =
+                        '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
                     return ListTile(
                       leading: Icon(
-                        item.isMatched ? Icons.verified_rounded : Icons.warning_amber_rounded,
-                        color: item.isMatched ? AppColors.neonEmerald : Colors.amber,
+                        item.isMatched
+                            ? Icons.verified_rounded
+                            : Icons.warning_amber_rounded,
+                        color: item.isMatched
+                            ? AppColors.neonEmerald
+                            : Colors.amber,
                       ),
-                      title: Text(item.description, style: const TextStyle(color: Colors.white, fontSize: 14)),
+                      title: Text(
+                        item.description,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                        ),
+                      ),
                       subtitle: Text(
                         '$dateStr  •  ${item.isMatched ? 'Matched in app' : 'Not logged yet'}',
-                        style: const TextStyle(color: Colors.white60, fontSize: 12),
+                        style: const TextStyle(
+                          color: Colors.white60,
+                          fontSize: 12,
+                        ),
                       ),
                       trailing: Text(
                         '${item.isCredit ? '+' : '-'}₹${item.amount.toStringAsFixed(2)}',
                         style: TextStyle(
-                          color: item.isCredit ? AppColors.neonEmerald : Colors.white,
+                          color: item.isCredit
+                              ? AppColors.neonEmerald
+                              : Colors.white,
                           fontWeight: FontWeight.bold,
                         ),
                       ),

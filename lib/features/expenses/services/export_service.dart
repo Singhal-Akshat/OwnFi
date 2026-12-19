@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui';
 import 'package:excel/excel.dart';
 import 'package:file_picker/file_picker.dart' as fp;
@@ -172,17 +173,13 @@ class ExportService {
     required String defaultFileName,
   }) async {
     try {
-      final String? selectedPath = await fp.FilePicker.saveFile(
+      final Uri? savedUri = await fp.FilePicker.saveFile(
         dialogTitle: 'Select destination folder to save the report:',
         fileName: defaultFileName,
+        bytes: Uint8List.fromList(bytes),
       );
 
-      if (selectedPath != null) {
-        final file = File(selectedPath);
-        await file.writeAsBytes(bytes);
-        return true;
-      }
-      return false;
+      return savedUri != null;
     } catch (e) {
       return false;
     }

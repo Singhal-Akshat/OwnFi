@@ -23,22 +23,22 @@ subprojects {
     val adjustNamespace: () -> Unit = {
         val android = project.extensions.findByName("android")
         if (android != null) {
-            // Force compileSdkVersion to 34 to avoid missing older SDK platforms (e.g. SDK 31)
+            // Force compileSdkVersion to 36 to satisfy androidx.core:1.18.0 and avoid missing older SDK platforms
             try {
                 val setCompileSdk = android.javaClass.getMethod("setCompileSdk", java.lang.Integer::class.java)
-                setCompileSdk.invoke(android, 34)
+                setCompileSdk.invoke(android, 36)
             } catch (e: Exception) {
                 try {
                     val setCompileSdkInt = android.javaClass.getMethod("setCompileSdk", Int::class.java)
-                    setCompileSdkInt.invoke(android, 34)
+                    setCompileSdkInt.invoke(android, 36)
                 } catch (e2: Exception) {
                     try {
                         val setCompileSdkVersion = android.javaClass.getMethod("setCompileSdkVersion", java.lang.Integer::class.java)
-                        setCompileSdkVersion.invoke(android, 34)
+                        setCompileSdkVersion.invoke(android, 36)
                     } catch (e3: Exception) {
                         try {
                             val setCompileSdkVersionInt = android.javaClass.getMethod("setCompileSdkVersion", Int::class.java)
-                            setCompileSdkVersionInt.invoke(android, 34)
+                            setCompileSdkVersionInt.invoke(android, 36)
                         } catch (e4: Exception) {}
                     }
                 }

@@ -18,7 +18,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+8
+version: 1.0.0+10
 
 environment:
   sdk: ^3.11.5
@@ -45,7 +45,7 @@ dependencies:
   path_provider: 2.1.5
 
   # Security & Key Storage
-  flutter_secure_storage: 9.2.4
+  flutter_secure_storage: ^11.2.0
   encrypt: 5.0.3
   local_auth: 2.3.0
   permission_handler: 11.4.0
@@ -56,7 +56,7 @@ dependencies:
   enough_mail: 2.1.6
 
   # Parsers & Formatters
-  syncfusion_flutter_pdf: 25.2.7
+  syncfusion_flutter_pdf: ^32.2.9
   excel: 4.0.6
 
   # Charts & Visualizations
@@ -65,7 +65,7 @@ dependencies:
   # API Network Calls & AI Integration
   http: 1.6.0
   google_generative_ai: 0.4.0
-  file_picker: 11.0.2
+  file_picker: ^13.6.3
   flutter_gemma: 0.13.6
   shared_preferences: 2.5.5
   flutter_local_notifications: ^18.0.1
@@ -98,7 +98,6 @@ flutter:
   assets:
     - assets/App_icon.png
     - assets/models/
-    - assets/credit_card_images/
     - assets/bank_logos/
     - shorebird.yaml
 
