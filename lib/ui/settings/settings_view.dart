@@ -11,6 +11,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:isar/isar.dart';
 import 'package:local_auth/local_auth.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shorebird_code_push/shorebird_code_push.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:my_personal_tracker/core/theme.dart';
 import 'package:my_personal_tracker/core/utils/category_utils.dart';
@@ -789,10 +791,25 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           const SizedBox(height: 30),
 
           // Version Footer
-          const Center(
-            child: Text(
-              'OwnFi v1.0.0 • 100% Local Encryption',
-              style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+          Center(
+            child: FutureBuilder<List<Object?>>(
+              future: Future.wait([
+                PackageInfo.fromPlatform(),
+                ShorebirdUpdater().readCurrentPatch().catchError((_) => null),
+              ]),
+              builder: (context, snapshot) {
+                String label = 'OwnFi';
+                if (snapshot.hasData) {
+                  final info = snapshot.data![0] as PackageInfo;
+                  final patch = snapshot.data![1] as Patch?;
+                  final patchStr = patch != null ? ' (Patch #${patch.number})' : '';
+                  label = 'OwnFi v${info.version}+${info.buildNumber}$patchStr';
+                }
+                return Text(
+                  '$label • 100% Local Encryption',
+                  style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+                );
+              },
             ),
           ),
           const SizedBox(height: 30),

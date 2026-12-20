@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:local_auth/local_auth.dart';
+import '../../../core/services/card_image_service.dart';
 import '../../../core/theme.dart';
 import '../../../core/providers.dart';
 import '../../cards_loans/models/card_loan_models.dart';
@@ -582,17 +583,9 @@ class CardsLoansView extends ConsumerWidget {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(20),
                   child: card.imageUrl.toLowerCase().endsWith('.svg')
-                      ? SvgPicture.asset(
-                          'assets/credit_card_images/${card.imageUrl}',
+                      ? RemoteCardImage(
+                          filename: card.imageUrl,
                           fit: BoxFit.fill,
-                          placeholderBuilder: (context) => Container(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(20),
-                              gradient: LinearGradient(
-                                colors: [Colors.white.withOpacity(0.05), Colors.white.withOpacity(0.1)],
-                              ),
-                            ),
-                          ),
                         )
                       : Stack(
                           fit: StackFit.expand,
@@ -605,18 +598,9 @@ class CardsLoansView extends ConsumerWidget {
                                 ),
                               ),
                             ),
-                            Image.asset(
-                              'assets/credit_card_images/${card.imageUrl}',
+                            RemoteCardImage(
+                              filename: card.imageUrl,
                               fit: BoxFit.cover,
-                              frameBuilder: (context, child, frame, wasSync) {
-                                if (wasSync) return child;
-                                return AnimatedOpacity(
-                                  opacity: frame == null ? 0.0 : 1.0,
-                                  duration: const Duration(milliseconds: 200),
-                                  curve: Curves.easeOut,
-                                  child: child,
-                                );
-                              },
                             ),
                           ],
                         ),
@@ -851,39 +835,13 @@ class CardsLoansView extends ConsumerWidget {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(20),
                   child: card.imageUrl.toLowerCase().endsWith('.svg')
-                      ? SvgPicture.asset(
-                          'assets/credit_card_images/${card.imageUrl}',
+                      ? RemoteCardImage(
+                          filename: card.imageUrl,
                           fit: BoxFit.fill,
-                          placeholderBuilder: (context) => Container(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(20),
-                              gradient: LinearGradient(
-                                colors: [Colors.white.withOpacity(0.05), Colors.white.withOpacity(0.1)],
-                              ),
-                            ),
-                          ),
                         )
-                      : Image.asset(
-                          'assets/credit_card_images/${card.imageUrl}',
+                      : RemoteCardImage(
+                          filename: card.imageUrl,
                           fit: BoxFit.cover,
-                          frameBuilder: (context, child, frame, wasSync) {
-                            if (wasSync) return child;
-                            return AnimatedCrossFade(
-                              firstChild: Container(
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(20),
-                                  gradient: LinearGradient(
-                                    colors: [Colors.white.withOpacity(0.05), Colors.white.withOpacity(0.1)],
-                                  ),
-                                ),
-                              ),
-                              secondChild: child,
-                              crossFadeState: frame == null
-                                  ? CrossFadeState.showFirst
-                                  : CrossFadeState.showSecond,
-                              duration: const Duration(milliseconds: 200),
-                            );
-                          },
                         ),
                 ),
               GlassBlur(

@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart' show DateTimeRange;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'database_service.dart';
@@ -724,13 +725,14 @@ final monthlyBudgetsProvider = FutureProvider.family<List<Budget>, int>((ref, ye
 // --- TRANSACTION FILTERS ---
 final transactionSearchQueryProvider = StateProvider<String>((ref) => '');
 final transactionTypeFilterProvider = StateProvider<String?>((ref) => null);
-final transactionCategoryFilterProvider = StateProvider<String?>((ref) => null);
-final transactionAccountFilterProvider = StateProvider<String?>((ref) => null);
+final transactionCategoryFilterProvider = StateProvider<Set<String>>((ref) => {});
+final transactionAccountFilterProvider = StateProvider<Set<String>>((ref) => {});
 final transactionSortProvider = StateProvider<String>((ref) => 'date_desc');
 final transactionMonthFilterProvider = StateProvider<DateTime?>((ref) {
   final now = DateTime.now();
   return DateTime(now.year, now.month);
 });
+final transactionDateRangeFilterProvider = StateProvider<DateTimeRange?>((ref) => null);
 
 @riverpod
 AsyncValue<List<Transaction>> filteredTransactions(FilteredTransactionsRef ref) {
@@ -738,16 +740,23 @@ AsyncValue<List<Transaction>> filteredTransactions(FilteredTransactionsRef ref) 
 
   final query = ref.watch(transactionSearchQueryProvider).toLowerCase();
   final type = ref.watch(transactionTypeFilterProvider);
-  final category = ref.watch(transactionCategoryFilterProvider);
-  final accountId = ref.watch(transactionAccountFilterProvider);
+  final categories = ref.watch(transactionCategoryFilterProvider);
+  final accountIds = ref.watch(transactionAccountFilterProvider);
   final sort = ref.watch(transactionSortProvider);
   final monthFilter = ref.watch(transactionMonthFilterProvider);
+  final dateRange = ref.watch(transactionDateRangeFilterProvider);
 
   return txsState.whenData((txs) {
     List<Transaction> result = txs.where((tx) => !tx.isDeleted).toList();
 
-    // Filter by month
-    if (monthFilter != null) {
+    // Filter by custom date range (takes precedence over month filter)
+    if (dateRange != null) {
+      final start = DateTime(dateRange.start.year, dateRange.start.month, dateRange.start.day);
+      final end = DateTime(dateRange.end.year, dateRange.end.month, dateRange.end.day, 23, 59, 59, 999);
+      result = result.where((tx) =>
+          !tx.timestamp.isBefore(start) && !tx.timestamp.isAfter(end)).toList();
+    } else if (monthFilter != null) {
+      // Filter by month
       result = result.where((tx) =>
           tx.timestamp.year == monthFilter.year &&
           tx.timestamp.month == monthFilter.month).toList();
@@ -766,18 +775,22 @@ AsyncValue<List<Transaction>> filteredTransactions(FilteredTransactionsRef ref) 
       result = result.where((tx) => tx.transactionType == type).toList();
     }
 
-    // Filter by category
-    if (category != null) {
-      result = result.where((tx) => tx.category == category).toList();
+    // Filter by categories (multi-select)
+    if (categories.isNotEmpty) {
+      result = result.where((tx) => categories.contains(tx.category)).toList();
     }
 
-    // Filter by card/account
-    if (accountId != null) {
-      if (accountId.startsWith('bank:')) {
-        result = result.where((tx) => tx.accountName == accountId).toList();
-      } else {
-        result = result.where((tx) => tx.cardId == accountId).toList();
-      }
+    // Filter by cards/accounts (multi-select)
+    if (accountIds.isNotEmpty) {
+      result = result.where((tx) {
+        return accountIds.any((id) {
+          if (id.startsWith('bank:')) {
+            return tx.accountName == id;
+          } else {
+            return tx.cardId == id;
+          }
+        });
+      }).toList();
     }
 
     // Sort

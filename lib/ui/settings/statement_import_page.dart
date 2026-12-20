@@ -561,43 +561,106 @@ class _StatementImportPageState extends ConsumerState<StatementImportPage> {
 
   List<StatementLineItem> _parseStatementLines(String text) {
     final results = <StatementLineItem>[];
-    final lines = text.split(RegExp(r'\r?\n'));
-    // Matches: DD/MM/YYYY (optional time) <description> <amount with .XX> (optional CR/DR)
-    final lineRegex = RegExp(
-      r'^(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?\s+(.+?)\s+(?:₹|Rs\.?\s*)?([\d,]+\.\d{2})\s*(CR|DR|Cr|Dr|C|D)?(?:\s+[\d,]+\.\d{2})?$',
+    final lines = text
+        .split(RegExp(r'\r?\n'))
+        .map((e) => e.replaceAll(RegExp(r'\s+'), ' ').trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+
+    const datePattern = r'(\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}[\s-][A-Za-z]{3}[\s-]\d{2,4})';
+    final sameLineRegex = RegExp(
+      '^$datePattern(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?)?\\s+(.+?)\\s+(?:₹|Rs\\.?\\s*)?([\\d,]+\\.\\d{2})\\s*(CR|DR|Cr|Dr|C|D)?(?:\\s+[\\d,]+\\.\\d{2})?\$',
     );
+    final dateStartRegex = RegExp('^$datePattern(?:\\s+(.*))?\$');
+    final amtOnlyRegex = RegExp(r'^(?:₹|Rs\.?\s*)?([\d,]+\.\d{2})\s*(CR|DR|Cr|Dr|C|D)?$');
 
-    for (final raw in lines) {
-      final line = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
-      final m = lineRegex.firstMatch(line);
-      if (m == null) continue;
+    bool isSummaryLine(String desc) {
+      final lower = desc.toLowerCase();
+      return lower.contains('credit limit') ||
+          lower.contains('cash limit') ||
+          lower.contains('available limit') ||
+          lower.contains('opening balance') ||
+          lower.contains('closing balance') ||
+          lower.contains('total amount due') ||
+          lower.contains('minimum amount due') ||
+          lower.contains('statement date') ||
+          lower.contains('payment due date');
+    }
 
-      final dateStr = m.group(1)!;
-      final desc = m.group(2)!.trim();
-      final amtStr = m.group(3)!.replaceAll(',', '');
-      final crDr = (m.group(4) ?? '').toUpperCase();
+    bool detectCredit(String desc, String crDr) {
+      if (crDr == 'CR' || crDr == 'C') return true;
+      final lower = desc.toLowerCase();
+      return lower.contains('payment received') ||
+          lower.contains('bbps') ||
+          lower.contains('refund') ||
+          lower.contains('reversal') ||
+          lower.contains('cashback');
+    }
 
-      final amount = double.tryParse(amtStr);
-      final date = _tryParseDate(dateStr);
-      if (amount == null || amount <= 0 || date == null) continue;
+    for (int i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      final m = sameLineRegex.firstMatch(line);
+      if (m != null) {
+        final date = _tryParseDate(m.group(1)!);
+        final desc = m.group(2)!.trim();
+        final amount = double.tryParse(m.group(3)!.replaceAll(',', ''));
+        final crDr = (m.group(4) ?? '').toUpperCase();
+        if (date != null && amount != null && amount > 0 && desc.isNotEmpty && !isSummaryLine(desc)) {
+          results.add(StatementLineItem(
+            date: date,
+            description: desc,
+            amount: amount,
+            isCredit: detectCredit(desc, crDr),
+          ));
+        }
+        continue;
+      }
 
-      results.add(
-        StatementLineItem(
-          date: date,
-          description: desc,
-          amount: amount,
-          isCredit: crDr == 'CR' || crDr == 'C',
-        ),
-      );
+      // Multi-line fallback: date on one line, description/amount on next 1-3 lines
+      final dm = dateStartRegex.firstMatch(line);
+      if (dm != null) {
+        final date = _tryParseDate(dm.group(1)!);
+        if (date == null) continue;
+        final descParts = <String>[];
+        if ((dm.group(2) ?? '').trim().isNotEmpty) {
+          descParts.add(dm.group(2)!.trim());
+        }
+        for (int j = 1; j <= 3 && i + j < lines.length; j++) {
+          final nextLine = lines[i + j];
+          if (dateStartRegex.hasMatch(nextLine)) break;
+          final am = amtOnlyRegex.firstMatch(nextLine);
+          if (am != null) {
+            final amount = double.tryParse(am.group(1)!.replaceAll(',', ''));
+            final crDr = (am.group(2) ?? '').toUpperCase();
+            final desc = descParts.join(' ').trim();
+            if (amount != null && amount > 0 && desc.isNotEmpty && !isSummaryLine(desc)) {
+              results.add(StatementLineItem(
+                date: date,
+                description: desc,
+                amount: amount,
+                isCredit: detectCredit(desc, crDr),
+              ));
+              i += j;
+            }
+            break;
+          } else {
+            descParts.add(nextLine);
+          }
+        }
+      }
     }
     return results;
   }
 
   DateTime? _tryParseDate(String s) {
-    final parts = s.split(RegExp(r'[/-]'));
+    const months = {
+      'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6,
+      'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,
+    };
+    final parts = s.split(RegExp(r'[/\s-]+'));
     if (parts.length != 3) return null;
     final d = int.tryParse(parts[0]);
-    final m = int.tryParse(parts[1]);
+    final m = int.tryParse(parts[1]) ?? months[parts[1].toLowerCase()];
     var y = int.tryParse(parts[2]);
     if (d == null || m == null || y == null) return null;
     if (y < 100) y += 2000;

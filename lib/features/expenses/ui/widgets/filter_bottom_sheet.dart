@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/theme.dart';
 import '../../../../core/providers.dart';
 import '../../../../core/utils/category_utils.dart';
@@ -28,15 +29,14 @@ class FilterBottomSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final activeType = ref.watch(transactionTypeFilterProvider);
-    final activeCategory = ref.watch(transactionCategoryFilterProvider);
-    final activeAccount = ref.watch(transactionAccountFilterProvider);
+    final activeCategories = ref.watch(transactionCategoryFilterProvider);
+    final activeAccounts = ref.watch(transactionAccountFilterProvider);
     final activeSort = ref.watch(transactionSortProvider);
     final activeMonth = ref.watch(transactionMonthFilterProvider);
+    final activeDateRange = ref.watch(transactionDateRangeFilterProvider);
 
     final bankAccounts = ref.watch(bankAccountsProvider).valueOrNull ?? [];
     final creditCards = ref.watch(creditCardsProvider).valueOrNull ?? [];
-
-    final categories = CategoryUtils.availableCategoryColors.keys.toList();
 
     final List<MapEntry<DateTime?, String>> monthOptions = [
       const MapEntry(null, 'All Time'),
@@ -85,8 +85,9 @@ class FilterBottomSheet extends ConsumerWidget {
                   TextButton(
                     onPressed: () {
                       ref.read(transactionTypeFilterProvider.notifier).state = null;
-                      ref.read(transactionCategoryFilterProvider.notifier).state = null;
-                      ref.read(transactionAccountFilterProvider.notifier).state = null;
+                      ref.read(transactionCategoryFilterProvider.notifier).state = {};
+                      ref.read(transactionAccountFilterProvider.notifier).state = {};
+                      ref.read(transactionDateRangeFilterProvider.notifier).state = null;
                       ref.read(transactionSortProvider.notifier).state = 'date_desc';
                       ref.read(transactionSearchQueryProvider.notifier).state = '';
                       final currentNow = DateTime.now();
@@ -133,9 +134,9 @@ class FilterBottomSheet extends ConsumerWidget {
               ),
               const SizedBox(height: 20),
 
-              // Month Section
+              // Month & Date Range Section
               const Text(
-                'MONTH',
+                'DATE RANGE / MONTH',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
@@ -145,7 +146,9 @@ class FilterBottomSheet extends ConsumerWidget {
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<DateTime?>(
-                value: activeMonth != null ? DateTime(activeMonth.year, activeMonth.month) : null,
+                value: activeDateRange != null
+                    ? null
+                    : (activeMonth != null ? DateTime(activeMonth.year, activeMonth.month) : null),
                 dropdownColor: AppColors.obsidianSurface,
                 decoration: const InputDecoration(
                   border: OutlineInputBorder(),
@@ -158,8 +161,67 @@ class FilterBottomSheet extends ConsumerWidget {
                   );
                 }).toList(),
                 onChanged: (val) {
+                  ref.read(transactionDateRangeFilterProvider.notifier).state = null;
                   ref.read(transactionMonthFilterProvider.notifier).state = val;
                 },
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.date_range_rounded, size: 18, color: AppColors.neonTeal),
+                      label: Text(
+                        activeDateRange != null
+                            ? '${activeDateRange.start.day}/${activeDateRange.start.month}/${activeDateRange.start.year} - ${activeDateRange.end.day}/${activeDateRange.end.month}/${activeDateRange.end.year}'
+                            : 'Select Custom Date Range',
+                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(
+                          color: activeDateRange != null ? AppColors.neonTeal : AppColors.glassBorder,
+                        ),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+                      ),
+                      onPressed: () async {
+                        final picked = await showDateRangePicker(
+                          context: context,
+                          firstDate: DateTime(2020),
+                          lastDate: DateTime.now().add(const Duration(days: 365)),
+                          initialDateRange: activeDateRange,
+                          builder: (context, child) {
+                            return Theme(
+                              data: Theme.of(context).copyWith(
+                                colorScheme: const ColorScheme.dark(
+                                  primary: AppColors.neonTeal,
+                                  onPrimary: Colors.black,
+                                  surface: AppColors.obsidianSurface,
+                                  onSurface: Colors.white,
+                                ),
+                              ),
+                              child: child!,
+                            );
+                          },
+                        );
+                        if (picked != null) {
+                          ref.read(transactionMonthFilterProvider.notifier).state = null;
+                          ref.read(transactionDateRangeFilterProvider.notifier).state = picked;
+                        }
+                      },
+                    ),
+                  ),
+                  if (activeDateRange != null) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded, color: Colors.orangeAccent, size: 20),
+                      tooltip: 'Clear date range',
+                      onPressed: () {
+                        ref.read(transactionDateRangeFilterProvider.notifier).state = null;
+                      },
+                    ),
+                  ],
+                ],
               ),
               const SizedBox(height: 20),
 
@@ -187,97 +249,193 @@ class FilterBottomSheet extends ConsumerWidget {
               ),
               const SizedBox(height: 20),
 
-              // Category Section
-              const Text(
-                'CATEGORY',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textSecondary,
-                  letterSpacing: 0.8,
-                ),
+              // Category Section (Multi-select)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    activeCategories.isEmpty
+                        ? 'CATEGORIES (ALL)'
+                        : 'CATEGORIES (${activeCategories.length} SELECTED)',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textSecondary,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  if (activeCategories.isNotEmpty)
+                    GestureDetector(
+                      onTap: () => ref.read(transactionCategoryFilterProvider.notifier).state = {},
+                      child: const Text(
+                        'Clear',
+                        style: TextStyle(fontSize: 11, color: Colors.orangeAccent),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 10),
-              DropdownButtonFormField<String?>(
-                value: activeCategory,
-                dropdownColor: AppColors.obsidianSurface,
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                ),
-                items: [
-                  const DropdownMenuItem(value: null, child: Text('All Categories')),
-                  ...categories.map((cat) {
-                    return DropdownMenuItem(
-                      value: cat,
-                      child: Row(
-                        children: [
-                          Icon(
-                            CategoryUtils.getCategoryIcon(cat),
-                            size: 16,
-                            color: CategoryUtils.getCategoryColor(cat, Colors.white),
+              FutureBuilder<SharedPreferences>(
+                future: SharedPreferences.getInstance(),
+                builder: (context, snapshot) {
+                  const defaultExpense = ['Food', 'Shopping', 'Bills', 'Entertainment', 'Travel', 'Health', 'Education', 'Other'];
+                  const defaultIncome = ['Salary', 'Investment', 'Family Money transfer', 'Friend money transfer', 'Due Amount', 'Other'];
+                  const defaultTransfer = ['Internal transfer', 'Credit card payment', 'Investment', 'Other'];
+
+                  final prefs = snapshot.data;
+                  final expenseCats = prefs?.getStringList('categories_expense') ?? defaultExpense;
+                  final incomeCats = prefs?.getStringList('categories_income') ?? defaultIncome;
+                  final transferCats = prefs?.getStringList('categories_transfer') ?? defaultTransfer;
+
+                  final List<String> categories;
+                  if (activeType == 'expense') {
+                    categories = expenseCats;
+                  } else if (activeType == 'income') {
+                    categories = incomeCats;
+                  } else if (activeType == 'transfer') {
+                    categories = transferCats;
+                  } else {
+                    categories = <String>{
+                      ...expenseCats,
+                      ...incomeCats,
+                      ...transferCats,
+                    }.toList();
+                  }
+
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: categories.map((cat) {
+                      final isSelected = activeCategories.contains(cat);
+                      return FilterChip(
+                        avatar: Icon(
+                          CategoryUtils.getCategoryIcon(cat),
+                          size: 14,
+                          color: isSelected
+                              ? Colors.black
+                              : CategoryUtils.getCategoryColor(cat, Colors.white),
+                        ),
+                        label: Text(
+                          cat,
+                          style: TextStyle(
+                            color: isSelected ? Colors.black : Colors.white,
+                            fontSize: 12,
                           ),
-                          const SizedBox(width: 8),
-                          Text(cat),
-                        ],
-                      ),
-                    );
-                  }),
-                ],
-                onChanged: (val) {
-                  ref.read(transactionCategoryFilterProvider.notifier).state = val;
+                        ),
+                        selected: isSelected,
+                        selectedColor: AppColors.neonTeal,
+                        backgroundColor: Colors.white.withOpacity(0.05),
+                        checkmarkColor: Colors.black,
+                        showCheckmark: false,
+                        onSelected: (selected) {
+                          final next = Set<String>.from(activeCategories);
+                          if (selected) {
+                            next.add(cat);
+                          } else {
+                            next.remove(cat);
+                          }
+                          ref.read(transactionCategoryFilterProvider.notifier).state = next;
+                        },
+                      );
+                    }).toList(),
+                  );
                 },
               ),
               const SizedBox(height: 20),
 
-              // Card / Account Section
-              const Text(
-                'CARD / ACCOUNT',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textSecondary,
-                  letterSpacing: 0.8,
-                ),
+              // Card / Account Section (Multi-select)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    activeAccounts.isEmpty
+                        ? 'CARDS / ACCOUNTS (ALL)'
+                        : 'CARDS / ACCOUNTS (${activeAccounts.length} SELECTED)',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textSecondary,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                  if (activeAccounts.isNotEmpty)
+                    GestureDetector(
+                      onTap: () => ref.read(transactionAccountFilterProvider.notifier).state = {},
+                      child: const Text(
+                        'Clear',
+                        style: TextStyle(fontSize: 11, color: Colors.orangeAccent),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 10),
-              DropdownButtonFormField<String?>(
-                value: activeAccount,
-                dropdownColor: AppColors.obsidianSurface,
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                ),
-                items: [
-                  const DropdownMenuItem(value: null, child: Text('All Cards & Accounts')),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
                   ...bankAccounts.map((acc) {
-                    return DropdownMenuItem(
-                      value: 'bank:${acc.id}',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.account_balance_rounded, size: 16, color: AppColors.neonTeal),
-                          const SizedBox(width: 8),
-                          Text(acc.bankName),
-                        ],
+                    final key = 'bank:${acc.id}';
+                    final isSelected = activeAccounts.contains(key);
+                    return FilterChip(
+                      avatar: Icon(
+                        Icons.account_balance_rounded,
+                        size: 14,
+                        color: isSelected ? Colors.black : AppColors.neonTeal,
                       ),
+                      label: Text(
+                        acc.bankName,
+                        style: TextStyle(
+                          color: isSelected ? Colors.black : Colors.white,
+                          fontSize: 12,
+                        ),
+                      ),
+                      selected: isSelected,
+                      selectedColor: AppColors.neonTeal,
+                      backgroundColor: Colors.white.withOpacity(0.05),
+                      showCheckmark: false,
+                      onSelected: (selected) {
+                        final next = Set<String>.from(activeAccounts);
+                        if (selected) {
+                          next.add(key);
+                        } else {
+                          next.remove(key);
+                        }
+                        ref.read(transactionAccountFilterProvider.notifier).state = next;
+                      },
                     );
                   }),
                   ...creditCards.map((card) {
-                    return DropdownMenuItem(
-                      value: card.id.toString(),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.credit_card_rounded, size: 16, color: AppColors.neonPink),
-                          const SizedBox(width: 8),
-                          Text(card.cardName),
-                        ],
+                    final key = card.id.toString();
+                    final isSelected = activeAccounts.contains(key);
+                    return FilterChip(
+                      avatar: Icon(
+                        Icons.credit_card_rounded,
+                        size: 14,
+                        color: isSelected ? Colors.black : AppColors.neonPink,
                       ),
+                      label: Text(
+                        card.cardName,
+                        style: TextStyle(
+                          color: isSelected ? Colors.black : Colors.white,
+                          fontSize: 12,
+                        ),
+                      ),
+                      selected: isSelected,
+                      selectedColor: AppColors.neonTeal,
+                      backgroundColor: Colors.white.withOpacity(0.05),
+                      showCheckmark: false,
+                      onSelected: (selected) {
+                        final next = Set<String>.from(activeAccounts);
+                        if (selected) {
+                          next.add(key);
+                        } else {
+                          next.remove(key);
+                        }
+                        ref.read(transactionAccountFilterProvider.notifier).state = next;
+                      },
                     );
                   }),
                 ],
-                onChanged: (val) {
-                  ref.read(transactionAccountFilterProvider.notifier).state = val;
-                },
               ),
               const SizedBox(height: 30),
 

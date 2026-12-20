@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:local_auth/local_auth.dart';
+import '../../../../core/services/card_image_service.dart';
 import '../../../../core/theme.dart';
 import '../../../../core/providers.dart';
 import '../../../../core/animated_gradient_background.dart';
@@ -577,21 +578,12 @@ class _CreditCardDetailViewState extends ConsumerState<CreditCardDetailView> {
                             ClipRRect(
                               borderRadius: BorderRadius.circular(20),
                               child:
-                                  widget.card.imageUrl.toLowerCase().endsWith(
-                                    '.svg',
-                                  )
-                                  ? SvgPicture.asset(
-                                      'assets/credit_card_images/${widget.card.imageUrl}',
-                                      width: double.infinity,
-                                      height: 180,
-                                      fit: BoxFit.fill,
-                                    )
-                                  : Image.asset(
-                                      'assets/credit_card_images/${widget.card.imageUrl}',
-                                      width: double.infinity,
-                                      height: 180,
-                                      fit: BoxFit.cover,
-                                    ),
+                              RemoteCardImage(
+                                filename: widget.card.imageUrl,
+                                width: double.infinity,
+                                height: 180,
+                                fit: widget.card.imageUrl.toLowerCase().endsWith('.svg') ? BoxFit.fill : BoxFit.cover,
+                              ),
                             ),
                           AnimatedSwitcher(
                             duration: const Duration(milliseconds: 300),

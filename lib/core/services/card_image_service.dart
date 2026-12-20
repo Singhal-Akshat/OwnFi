@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -97,5 +99,52 @@ class CardImageService {
       debugPrint('CardImageService: failed to download $filename: $e');
     }
     return null;
+  }
+}
+
+/// Renders a credit card image fetched & cached via [CardImageService].
+class RemoteCardImage extends StatelessWidget {
+  final String filename;
+  final BoxFit fit;
+  final double? width;
+  final double? height;
+  final Widget? fallback;
+
+  const RemoteCardImage({
+    super.key,
+    required this.filename,
+    this.fit = BoxFit.cover,
+    this.width,
+    this.height,
+    this.fallback,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cleanName = filename.split('/').last;
+    return FutureBuilder<File?>(
+      future: CardImageService.instance.getCardImageFile(cleanName),
+      builder: (context, snapshot) {
+        final file = snapshot.data;
+        if (file == null) {
+          return fallback ?? const SizedBox.shrink();
+        }
+        if (cleanName.toLowerCase().endsWith('.svg')) {
+          return SvgPicture.file(
+            file,
+            fit: fit,
+            width: width,
+            height: height,
+          );
+        }
+        return Image.file(
+          file,
+          fit: fit,
+          width: width,
+          height: height,
+          errorBuilder: (_, __, ___) => fallback ?? const SizedBox.shrink(),
+        );
+      },
+    );
   }
 }

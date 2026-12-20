@@ -325,8 +325,9 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                   icon: Icon(
                     Icons.filter_list_rounded,
                     color: (ref.watch(transactionTypeFilterProvider) != null ||
-                            ref.watch(transactionCategoryFilterProvider) != null ||
-                            ref.watch(transactionAccountFilterProvider) != null)
+                            ref.watch(transactionCategoryFilterProvider).isNotEmpty ||
+                            ref.watch(transactionAccountFilterProvider).isNotEmpty ||
+                            ref.watch(transactionDateRangeFilterProvider) != null)
                         ? AppColors.neonTeal
                         : Colors.white70,
                   ),
@@ -386,10 +387,17 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                     currentDay = dayDate;
                     final dayTxs = dateGroups[dayDate] ?? [];
                     double dayExpense = 0.0;
+                    double dayMyShareExpense = 0.0;
                     double dayIncome = 0.0;
                     for (final dayTx in dayTxs) {
                       if (dayTx.transactionType == 'expense') {
                         dayExpense += dayTx.amount;
+                        if (dayTx.isSplit) {
+                          final lentAmount = dayTx.splitDetails.fold<double>(0.0, (sum, detail) => sum + detail.amount);
+                          dayMyShareExpense += (dayTx.amount - lentAmount).clamp(0.0, double.infinity);
+                        } else {
+                          dayMyShareExpense += dayTx.amount;
+                        }
                       } else if (dayTx.transactionType == 'income') {
                         dayIncome += dayTx.amount;
                       }
@@ -397,6 +405,7 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                     listItems.add(DateHeaderItem(
                       date: dayDate,
                       totalExpense: dayExpense,
+                      myShareExpense: dayMyShareExpense,
                       totalIncome: dayIncome,
                     ));
                   }
@@ -1178,11 +1187,16 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
 
   Widget _buildActiveFilterChips(BuildContext context, WidgetRef ref) {
     final activeType = ref.watch(transactionTypeFilterProvider);
-    final activeCategory = ref.watch(transactionCategoryFilterProvider);
-    final activeAccount = ref.watch(transactionAccountFilterProvider);
+    final activeCategories = ref.watch(transactionCategoryFilterProvider);
+    final activeAccounts = ref.watch(transactionAccountFilterProvider);
     final activeMonth = ref.watch(transactionMonthFilterProvider);
+    final activeDateRange = ref.watch(transactionDateRangeFilterProvider);
 
-    if (activeType == null && activeCategory == null && activeAccount == null && activeMonth == null) {
+    if (activeType == null &&
+        activeCategories.isEmpty &&
+        activeAccounts.isEmpty &&
+        activeMonth == null &&
+        activeDateRange == null) {
       return const SizedBox.shrink();
     }
 
@@ -1193,7 +1207,20 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
         physics: const BouncingScrollPhysics(),
         child: Row(
           children: [
-            if (activeMonth != null) ...[
+            if (activeDateRange != null) ...[
+              InputChip(
+                label: Text(
+                  '${activeDateRange.start.day} ${_getMonthName(activeDateRange.start.month)} - ${activeDateRange.end.day} ${_getMonthName(activeDateRange.end.month)}',
+                  style: const TextStyle(fontSize: 11, color: Colors.black),
+                ),
+                backgroundColor: AppColors.neonTeal,
+                deleteIcon: const Icon(Icons.close_rounded, size: 14, color: Colors.black),
+                onDeleted: () {
+                  ref.read(transactionDateRangeFilterProvider.notifier).state = null;
+                },
+              ),
+              const SizedBox(width: 8),
+            ] else if (activeMonth != null) ...[
               InputChip(
                 label: Text(
                   'Month: ${_getMonthName(activeMonth.month)} ${activeMonth.year}',
@@ -1218,24 +1245,30 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
               ),
               const SizedBox(width: 8),
             ],
-            if (activeCategory != null) ...[
-              InputChip(
-                label: Text('Category: $activeCategory', style: const TextStyle(fontSize: 11, color: Colors.black)),
+            ...activeCategories.map((cat) => Padding(
+              padding: const EdgeInsets.only(right: 8.0),
+              child: InputChip(
+                label: Text('Category: $cat', style: const TextStyle(fontSize: 11, color: Colors.black)),
                 backgroundColor: AppColors.neonTeal,
                 deleteIcon: const Icon(Icons.close_rounded, size: 14, color: Colors.black),
                 onDeleted: () {
-                  ref.read(transactionCategoryFilterProvider.notifier).state = null;
+                  final next = Set<String>.from(activeCategories)..remove(cat);
+                  ref.read(transactionCategoryFilterProvider.notifier).state = next;
                 },
               ),
-              const SizedBox(width: 8),
-            ],
-            if (activeAccount != null) ...[
+            )),
+            if (activeAccounts.isNotEmpty) ...[
               InputChip(
-                label: const Text('Account Filtered', style: TextStyle(fontSize: 11, color: Colors.black)),
+                label: Text(
+                  activeAccounts.length == 1
+                      ? '1 Account Filtered'
+                      : '${activeAccounts.length} Accounts Filtered',
+                  style: const TextStyle(fontSize: 11, color: Colors.black),
+                ),
                 backgroundColor: AppColors.neonTeal,
                 deleteIcon: const Icon(Icons.close_rounded, size: 14, color: Colors.black),
                 onDeleted: () {
-                  ref.read(transactionAccountFilterProvider.notifier).state = null;
+                  ref.read(transactionAccountFilterProvider.notifier).state = {};
                 },
               ),
               const SizedBox(width: 8),
@@ -1313,7 +1346,9 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                   ),
                 ),
                 Text(
-                  '₹${header.totalExpense.toStringAsFixed(0)}',
+                  header.myShareExpense < header.totalExpense
+                      ? '₹${header.totalExpense.toStringAsFixed(0)} (₹${header.myShareExpense.toStringAsFixed(0)})'
+                      : '₹${header.totalExpense.toStringAsFixed(0)}',
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
@@ -1373,8 +1408,15 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
       iconColor = AppColors.neonPurple;
     }
 
-    final formattedAmt =
-        '${tx.transactionType == 'income' ? '+' : '-'}₹${tx.amount.toStringAsFixed(0)}';
+    final sign = tx.transactionType == 'income' ? '+' : '-';
+    double myShare = tx.amount;
+    if (tx.isSplit && tx.transactionType == 'expense') {
+      final lentAmount = tx.splitDetails.fold<double>(0.0, (sum, detail) => sum + detail.amount);
+      myShare = (tx.amount - lentAmount).clamp(0.0, double.infinity);
+    }
+    final formattedAmt = (tx.isSplit && tx.transactionType == 'expense' && myShare < tx.amount)
+        ? '$sign₹${tx.amount.toStringAsFixed(0)} (₹${myShare.toStringAsFixed(0)})'
+        : '$sign₹${tx.amount.toStringAsFixed(0)}';
     final dateStr =
         '${tx.timestamp.day} ${_getMonthName(tx.timestamp.month)}';
 
@@ -1633,11 +1675,13 @@ abstract class TransactionListItem {}
 class DateHeaderItem extends TransactionListItem {
   final DateTime date;
   final double totalExpense;
+  final double myShareExpense;
   final double totalIncome;
 
   DateHeaderItem({
     required this.date,
     required this.totalExpense,
+    required this.myShareExpense,
     required this.totalIncome,
   });
 }
