@@ -1253,6 +1253,7 @@ class CardsLoansView extends ConsumerWidget {
       'HDFC_MoneyBack_Vertical_HQ.webp',
       'IDFC_Millennia_HQ.webp',
       'ixigo_au_card.webp',
+      'Kotak_League_RuPay_Vertical.webp',
       'LIC_Axis_Cropped_Vector.svg',
       'RBL_Bank_Fitted.webp',
       'SBI_SimplySave_Mobile.webp',
