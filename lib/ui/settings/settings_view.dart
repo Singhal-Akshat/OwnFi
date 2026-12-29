@@ -89,7 +89,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   Future<void> _loadSettings() async {
     final bio = await _storage.read(key: 'settings_biometrics') ?? 'true';
     final localLLM = await _storage.read(key: 'ai_use_local') ?? 'false';
-    final review = await _storage.read(key: 'settings_interactive_review') ?? 'false';
+    final review = await _storage.read(key: 'settings_interactive_review') ?? 'true';
     final allowDuplicates = await _storage.read(key: 'settings_sms_sync_allow_duplicates') ?? 'false';
     final showOnlyValid = await _storage.read(key: 'settings_show_only_valid_sms_email') ?? 'true';
 
@@ -867,7 +867,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     );
 
     try {
-      final review = await _storage.read(key: 'settings_interactive_review') ?? 'false';
+      final review = await _storage.read(key: 'settings_interactive_review') ?? 'true';
       final bool interactiveReview = review == 'true';
 
       if (interactiveReview) {
@@ -916,12 +916,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           smsCount = await ref.read(smsSyncServiceProvider).syncSmsInbox();
         }
 
-        int emailCount = 0;
-        final parsedTxs = await ref
-            .read(gmailSyncServiceProvider)
-            .syncTransactionsFromGmail(ref.read(databaseServiceProvider));
-        emailCount = parsedTxs.length;
-
         // Reload database providers
         ref.read(transactionsProvider.notifier).loadTransactions();
         ref.read(creditCardsProvider.notifier).loadCreditCards();
@@ -931,7 +925,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Sync Complete! Imported $smsCount SMS alerts & $emailCount email transactions.',
+              'Sync Complete! Imported $smsCount SMS alerts. (Gmail auto-import disabled; use Interactive Review for emails.)',
             ),
             backgroundColor: AppColors.neonEmerald.withOpacity(0.9),
           ),

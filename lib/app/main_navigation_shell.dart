@@ -56,7 +56,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell>
     } catch (_) {}
 
     const storage = FlutterSecureStorage();
-    final review = await storage.read(key: 'settings_interactive_review') ?? 'false';
+    final review = await storage.read(key: 'settings_interactive_review') ?? 'true';
     if (review != 'true') return;
 
     final showOnlyValidStr = await storage.read(key: 'settings_show_only_valid_sms_email') ?? 'true';

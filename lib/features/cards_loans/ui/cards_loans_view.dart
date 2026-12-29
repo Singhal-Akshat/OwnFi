@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:local_auth/local_auth.dart';
 import '../../../core/services/card_image_service.dart';
 import '../../../core/theme.dart';
+import '../../../core/utils/currency_formatter.dart';
 import '../../../core/providers.dart';
 import '../../cards_loans/models/card_loan_models.dart';
 import '../utils/card_timeline_helper.dart';
@@ -213,7 +214,7 @@ class CardsLoansView extends ConsumerWidget {
                               ? AppColors.neonEmerald
                               : Colors.redAccent;
                           final String emiInfo = loan.emiAmount > 0
-                              ? 'EMI: ₹${loan.emiAmount.toStringAsFixed(0)} (${loan.interestRate}%)'
+                              ? 'EMI: ${loan.emiAmount.toIndianRupee()} (${loan.interestRate}%)'
                               : 'Friendly Loan (${loan.interestRate}%)';
 
                           return Dismissible(
@@ -256,7 +257,7 @@ class CardsLoansView extends ConsumerWidget {
                               child: _buildLoanItem(
                                 loan.contactName,
                                 typeStr,
-                                '₹${loan.remainingBalance.toStringAsFixed(0)}',
+                                loan.remainingBalance.toIndianRupee(),
                                 emiInfo,
                                 typeColor,
                               ),
@@ -284,7 +285,7 @@ class CardsLoansView extends ConsumerWidget {
                               ? 'Lent (Completed)'
                               : 'Borrowed (Paid Off)';
                           final Color typeColor = AppColors.neonTeal;
-                          final String emiInfo = 'Completed • Original: ₹${loan.amount.toStringAsFixed(0)}';
+                          final String emiInfo = 'Completed • Original: ${loan.amount.toIndianRupee()}';
 
                           return Dismissible(
                             key: ValueKey(loan.id),
@@ -397,13 +398,91 @@ class CardsLoansView extends ConsumerWidget {
     return months[targetDate.month - 1];
   }
 
+  List<String> _getMissingCardDetails(CreditCard card) {
+    final missing = <String>[];
+    if (card.cardName.trim().isEmpty) missing.add('Card Name');
+    if (card.brand.trim().isEmpty) missing.add('Card Network (Visa / Mastercard / RuPay)');
+    if (card.fullCardNumber.trim().isEmpty) missing.add('Full Card Number');
+    if (card.expiryDate.trim().isEmpty) missing.add('Expiry Date');
+    if (card.cvv.trim().isEmpty) missing.add('CVV');
+    if (card.statementDay <= 0 || card.statementDay > 31) missing.add('Statement Generation Date');
+    if (card.dueDay <= 0 || card.dueDay > 31) missing.add('Due Date');
+    if (card.creditLimit <= 0) missing.add('Credit Limit');
+    return missing;
+  }
+
+  void _showMissingDetailsDialog(BuildContext context, CreditCard card) {
+    final missing = _getMissingCardDetails(card);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.obsidianSurface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: AppColors.glassBorder),
+        ),
+        title: const Row(
+          children: [
+            Icon(Icons.info_rounded, color: Colors.redAccent, size: 22),
+            SizedBox(width: 8),
+            Text(
+              'Missing Card Details',
+              style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              card.cardName.isNotEmpty ? card.cardName : 'This card',
+              style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            ...missing.map(
+              (item) => Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: [
+                    const Icon(Icons.circle, color: Colors.redAccent, size: 6),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        item,
+                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close', style: TextStyle(color: AppColors.neonTeal)),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSecureFieldCompact(
     BuildContext context,
     String label,
     String value,
     bool copyable,
   ) {
-    final displayValue = value.isEmpty ? 'N/A' : value;
+    final rawCopyValue = label == 'Card Number'
+        ? value.replaceAll(RegExp(r'\s+'), '')
+        : value;
+    final displayValue = value.isEmpty
+        ? 'N/A'
+        : (label == 'Card Number'
+            ? rawCopyValue.replaceAllMapped(RegExp(r'.{1,4}'), (m) => '${m.group(0)} ').trim()
+            : value);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -433,7 +512,7 @@ class CardsLoansView extends ConsumerWidget {
             if (copyable && value.isNotEmpty)
               GestureDetector(
                 onTap: () {
-                  Clipboard.setData(ClipboardData(text: value));
+                  Clipboard.setData(ClipboardData(text: rawCopyValue));
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       content: Text('Copied to clipboard'),
@@ -694,6 +773,17 @@ class CardsLoansView extends ConsumerWidget {
                               color: Colors.white70,
                               size: 24,
                             ),
+                            if (_getMissingCardDetails(card).isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              GestureDetector(
+                                onTap: () => _showMissingDetailsDialog(context, card),
+                                child: const Icon(
+                                  Icons.info_rounded,
+                                  color: Colors.redAccent,
+                                  size: 20,
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -746,8 +836,8 @@ class CardsLoansView extends ConsumerWidget {
                                 const SizedBox(height: 8),
                                 Text(
                                   showSpent
-                                      ? '₹${computedSpent.toStringAsFixed(0)}'
-                                      : '₹${computedStatement.toStringAsFixed(0)}',
+                                      ? computedSpent.toIndianRupee()
+                                      : computedStatement.toIndianRupee(),
                                   style: GoogleFonts.spaceGrotesk(
                                     fontSize: 22,
                                     fontWeight: FontWeight.w700,
@@ -859,22 +949,84 @@ class CardsLoansView extends ConsumerWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            'SECURE DETAILS',
-                            style: GoogleFonts.montserrat(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.neonTeal,
-                              letterSpacing: 1.0,
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'SECURE DETAILS',
+                                  style: GoogleFonts.montserrat(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.neonTeal,
+                                    letterSpacing: 1.0,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        card.cardName.isNotEmpty ? card.cardName : 'Unnamed Card',
+                                        style: GoogleFonts.montserrat(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (card.brand.isNotEmpty) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.neonTeal.withOpacity(0.15),
+                                          borderRadius: BorderRadius.circular(4),
+                                          border: Border.all(
+                                            color: AppColors.neonTeal.withOpacity(0.4),
+                                            width: 0.5,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          card.brand.toUpperCase(),
+                                          style: GoogleFonts.montserrat(
+                                            fontSize: 9,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.neonTeal,
+                                            letterSpacing: 0.5,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
-                          GestureDetector(
-                            onTap: () => setState(() => isFlipped = false),
-                            child: const Icon(
-                              Icons.visibility_off_rounded,
-                              color: Colors.white70,
-                              size: 22,
-                            ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_getMissingCardDetails(card).isNotEmpty) ...[
+                                GestureDetector(
+                                  onTap: () => _showMissingDetailsDialog(context, card),
+                                  child: const Icon(
+                                    Icons.info_rounded,
+                                    color: Colors.redAccent,
+                                    size: 20,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                              ],
+                              GestureDetector(
+                                onTap: () => setState(() => isFlipped = false),
+                                child: const Icon(
+                                  Icons.visibility_off_rounded,
+                                  color: Colors.white70,
+                                  size: 22,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -1075,10 +1227,19 @@ class CardsLoansView extends ConsumerWidget {
 
     // Financial metrics for card
     final currentSpendingsController = TextEditingController(
-      text: existingCard?.currentSpendings.toStringAsFixed(0) ?? '0',
+      text: existingCard != null
+          ? formatIndianNumber(existingCard.currentSpendings.toStringAsFixed(0))
+          : '0',
     );
     final statementAmountController = TextEditingController(
-      text: existingCard?.statementAmount.toStringAsFixed(0) ?? '0',
+      text: existingCard != null
+          ? formatIndianNumber(existingCard.statementAmount.toStringAsFixed(0))
+          : '0',
+    );
+    final creditLimitController = TextEditingController(
+      text: existingCard != null && existingCard.creditLimit > 0
+          ? formatIndianNumber(existingCard.creditLimit.toStringAsFixed(0))
+          : '',
     );
 
     String selectedBrand = existingCard?.brand.isNotEmpty == true
@@ -1279,25 +1440,44 @@ class CardsLoansView extends ConsumerWidget {
                             Expanded(
                               child: TextField(
                                 controller: currentSpendingsController,
+                                inputFormatters: [IndianNumberInputFormatter()],
                                 decoration: const InputDecoration(
                                   labelText: 'Current Spendings',
                                   border: OutlineInputBorder(),
                                 ),
-                                keyboardType: TextInputType.number,
+                                keyboardType: const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: TextField(
                                 controller: statementAmountController,
+                                inputFormatters: [IndianNumberInputFormatter()],
                                 decoration: const InputDecoration(
                                   labelText: 'Statement Amount',
                                   border: OutlineInputBorder(),
                                 ),
-                                keyboardType: TextInputType.number,
+                                keyboardType: const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: creditLimitController,
+                          inputFormatters: [IndianNumberInputFormatter()],
+                          decoration: const InputDecoration(
+                            labelText: 'Credit Limit',
+                            hintText: 'e.g. 1,00,000',
+                            border: OutlineInputBorder(),
+                          ),
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
                         ),
                         const SizedBox(height: 12),
                         Row(
@@ -1353,12 +1533,17 @@ class CardsLoansView extends ConsumerWidget {
                                     int.tryParse(dueDayController.text) ?? 5;
                                 final curSp =
                                     double.tryParse(
-                                      currentSpendingsController.text,
+                                      currentSpendingsController.text.replaceAll(',', ''),
                                     ) ??
                                     0.0;
                                 final stmAm =
                                     double.tryParse(
-                                      statementAmountController.text,
+                                      statementAmountController.text.replaceAll(',', ''),
+                                    ) ??
+                                    0.0;
+                                final credLimit =
+                                    double.tryParse(
+                                      creditLimitController.text.replaceAll(',', ''),
                                     ) ??
                                     0.0;
 
@@ -1456,7 +1641,8 @@ class CardsLoansView extends ConsumerWidget {
                                   ..brand = selectedBrand
                                   ..imageUrl = selectedImage
                                   ..currentSpendings = curSp
-                                  ..statementAmount = stmAm;
+                                  ..statementAmount = stmAm
+                                  ..creditLimit = credLimit;
 
                                 if (existingCard == null) {
                                   ref

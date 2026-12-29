@@ -231,13 +231,13 @@ class SyncService {
         );
         final keysMap = jsonDecode(utf8.decode(decryptedKeysBytes)) as Map<String, dynamic>;
 
-        if (keysMap['ai_gemini_key'] != null) {
+        if ((keysMap['ai_gemini_key'] as String?)?.isNotEmpty == true) {
           await _storage.write(key: 'ai_gemini_key', value: keysMap['ai_gemini_key']);
         }
-        if (keysMap['ai_openai_key'] != null) {
+        if ((keysMap['ai_openai_key'] as String?)?.isNotEmpty == true) {
           await _storage.write(key: 'ai_openai_key', value: keysMap['ai_openai_key']);
         }
-        if (keysMap['ai_ollama_host'] != null) {
+        if ((keysMap['ai_ollama_host'] as String?)?.isNotEmpty == true) {
           await _storage.write(key: 'ai_ollama_host', value: keysMap['ai_ollama_host']);
         }
         if (keysMap['local_db_encryption_key'] != null) {

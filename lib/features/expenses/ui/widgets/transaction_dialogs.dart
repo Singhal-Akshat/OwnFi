@@ -8,6 +8,7 @@ import 'package:isar/isar.dart';
 import 'package:file_picker/file_picker.dart' as fp;
 import '../../services/receipt_ocr_service.dart';
 import '../../../../core/theme.dart';
+import '../../../../core/services/card_image_service.dart';
 import 'convert_to_emi_dialog.dart';
 import '../../../../core/database_service.dart';
 import '../../../../core/providers.dart';
@@ -936,30 +937,18 @@ class TransactionFormFields extends ConsumerWidget {
           }
 
           for (final card in activeCards) {
-            final imagePath = card.imageUrl.isNotEmpty
-                ? 'assets/credit_card_images/${card.imageUrl}'
-                : '';
-            final cardVisual = imagePath.isEmpty
+            final cardVisual = card.imageUrl.isEmpty
                 ? const Icon(Icons.credit_card_rounded, color: Colors.blueAccent, size: 18)
                 : ClipRRect(
                     borderRadius: BorderRadius.circular(3),
-                    child: _AccountLogoThumb(
-                      assetPath: imagePath,
+                    child: SizedBox(
                       width: 20,
                       height: 14,
-                      fit: BoxFit.cover,
-                      placeholder: Container(
-                        width: 20,
-                        height: 14,
-                        decoration: BoxDecoration(
-                          color: Colors.grey,
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                        child: const Icon(
-                          Icons.credit_card_rounded,
-                          color: Colors.white,
-                          size: 10,
-                        ),
+                      child: RemoteCardImage(
+                        filename: card.imageUrl,
+                        fit: card.imageUrl.toLowerCase().endsWith('.svg')
+                            ? BoxFit.fill
+                            : BoxFit.cover,
                       ),
                     ),
                   );

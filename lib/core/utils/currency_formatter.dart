@@ -1,3 +1,40 @@
+import 'package:flutter/services.dart';
+
+String formatIndianNumber(String raw) {
+  final cleaned = raw.replaceAll(RegExp(r'[^0-9.]'), '');
+  if (cleaned.isEmpty) return '';
+  final parts = cleaned.split('.');
+  final intPart = parts[0];
+  String grouped = intPart;
+  if (intPart.length > 3) {
+    final last3 = intPart.substring(intPart.length - 3);
+    final rest = intPart.substring(0, intPart.length - 3);
+    final restGrouped = rest.replaceAllMapped(
+      RegExp(r'(\d+?)(?=(\d{2})+(?!\d))'),
+      (Match m) => '${m[1]},',
+    );
+    grouped = '$restGrouped,$last3';
+  }
+  if (parts.length > 1) {
+    return '$grouped.${parts[1]}';
+  }
+  return grouped;
+}
+
+class IndianNumberInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final formatted = formatIndianNumber(newValue.text);
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+}
+
 extension CurrencyFormatter on num {
   String toIndianRupee() {
     final sign = this < 0 ? '-' : '';

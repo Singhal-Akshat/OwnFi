@@ -321,11 +321,7 @@ class SmsSyncService {
     }
 
     if (since != null) {
-      if (storedLastSync != null && storedLastSync.isBefore(since)) {
-        lastSyncTime = storedLastSync;
-      } else {
-        lastSyncTime = since;
-      }
+      lastSyncTime = since;
     } else if (customStart == null || customEnd == null) {
       // Find latest SMS transaction in DB as default starting point
       final lastSmsTx = await _dbService.isar.transactions

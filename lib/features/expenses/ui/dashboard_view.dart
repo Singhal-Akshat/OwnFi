@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/theme.dart';
+import '../../../core/services/card_image_service.dart';
 import '../../../core/database_service.dart';
 import '../../../core/providers.dart';
 import '../../../core/sync/drive_backup_service.dart';
@@ -1347,8 +1348,8 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                 ),
                 Text(
                   header.myShareExpense < header.totalExpense
-                      ? '₹${header.totalExpense.toStringAsFixed(0)} (₹${header.myShareExpense.toStringAsFixed(0)})'
-                      : '₹${header.totalExpense.toStringAsFixed(0)}',
+                      ? '${header.totalExpense.toIndianRupee()} (${header.myShareExpense.toIndianRupee()})'
+                      : header.totalExpense.toIndianRupee(),
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
@@ -1376,7 +1377,7 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                   ),
                 ),
                 Text(
-                  '₹${header.totalIncome.toStringAsFixed(0)}',
+                  header.totalIncome.toIndianRupee(),
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
@@ -1415,8 +1416,8 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
       myShare = (tx.amount - lentAmount).clamp(0.0, double.infinity);
     }
     final formattedAmt = (tx.isSplit && tx.transactionType == 'expense' && myShare < tx.amount)
-        ? '$sign₹${tx.amount.toStringAsFixed(0)} (₹${myShare.toStringAsFixed(0)})'
-        : '$sign₹${tx.amount.toStringAsFixed(0)}';
+        ? '$sign${tx.amount.toIndianRupee()} (${myShare.toIndianRupee()})'
+        : '$sign${tx.amount.toIndianRupee()}';
     final dateStr =
         '${tx.timestamp.day} ${_getMonthName(tx.timestamp.month)}';
 
@@ -1498,26 +1499,12 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                           child: SizedBox(
                             width: 20,
                             height: 14,
-                            child: card.imageUrl
-                                    .toLowerCase()
-                                    .endsWith('.svg')
-                                ? SvgPicture.asset(
-                                    'assets/credit_card_images/${card.imageUrl}',
-                                    fit: BoxFit.fill,
-                                    placeholderBuilder: (context) => Container(
-                                      color: Colors.white10,
-                                    ),
-                                  )
-                                : Image.asset(
-                                    'assets/credit_card_images/${card.imageUrl}',
-                                    fit: BoxFit.cover,
-                                    frameBuilder: (context, child, frame, wasSync) {
-                                      if (wasSync) return child;
-                                      return frame == null
-                                          ? Container(color: Colors.white10)
-                                          : child;
-                                    },
-                                  ),
+                            child: RemoteCardImage(
+                              filename: card.imageUrl,
+                              fit: card.imageUrl.toLowerCase().endsWith('.svg')
+                                  ? BoxFit.fill
+                                  : BoxFit.cover,
+                            ),
                           ),
                         );
                       } else {
