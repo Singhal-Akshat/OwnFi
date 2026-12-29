@@ -183,7 +183,7 @@ class _CreditCardDetailViewState extends ConsumerState<CreditCardDetailView> {
     return GlassBlur(
       key: const ValueKey('front'),
       borderRadius: 20,
-      cardColor: Colors.black.withOpacity(0.25),
+      cardColor: Colors.black.withOpacity(0.45),
       child: Padding(
         padding: const EdgeInsets.all(20.0),
         child: SizedBox(
@@ -210,9 +210,10 @@ class _CreditCardDetailViewState extends ConsumerState<CreditCardDetailView> {
                         children: [
                           Text(
                             'A/C: •••• ${widget.card.last4}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13,
-                              color: AppColors.textSecondary,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.white.withOpacity(0.85),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -302,11 +303,13 @@ class _CreditCardDetailViewState extends ConsumerState<CreditCardDetailView> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
+                            Text(
                               'CURRENT SPENT',
                               style: TextStyle(
                                 fontSize: 10,
-                                color: AppColors.textMuted,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.4,
+                                color: Colors.white.withOpacity(0.85),
                               ),
                             ),
                             Text(
@@ -344,11 +347,13 @@ class _CreditCardDetailViewState extends ConsumerState<CreditCardDetailView> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
+                            Text(
                               'STATEMENT',
                               style: TextStyle(
                                 fontSize: 10,
-                                color: AppColors.textMuted,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.4,
+                                color: Colors.white.withOpacity(0.85),
                               ),
                             ),
                             Text(
@@ -620,6 +625,7 @@ class _CreditCardDetailViewState extends ConsumerState<CreditCardDetailView> {
                       ),
                     ),
                   ),
+                  const SizedBox(height: 16),
                   // Dynamic Payment Timeline Widget
                   () {
                     final timeline = CardTimelineHelper.calculateTimeline(widget.card, allTxs.cast<Transaction>());

@@ -1249,8 +1249,10 @@ class CardsLoansView extends ConsumerWidget {
 
     final imageOptions = [
       '',
+      'Amazon_Pay_ICICI_Vertical.webp',
       'HDFC_MoneyBack_Vertical_HQ.webp',
       'IDFC_Millennia_HQ.webp',
+      'ixigo_au_card.webp',
       'LIC_Axis_Cropped_Vector.svg',
       'RBL_Bank_Fitted.webp',
       'SBI_SimplySave_Mobile.webp',
@@ -1260,6 +1262,30 @@ class CardsLoansView extends ConsumerWidget {
       'UNI_YesBank_Vertical.webp',
       'hsbc_vertical_card_final.webp',
     ];
+
+    String? findMatchingImage(String name) {
+      final words = name
+          .toLowerCase()
+          .split(RegExp(r'[^a-z0-9]+'))
+          .where((w) => w.length >= 3)
+          .toList();
+      if (words.isEmpty) return null;
+      String? bestMatch;
+      int bestScore = 0;
+      for (final file in imageOptions) {
+        if (file.isEmpty) continue;
+        final lowerFile = file.toLowerCase();
+        int score = 0;
+        for (final w in words) {
+          if (lowerFile.contains(w)) score++;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestMatch = file;
+        }
+      }
+      return bestScore > 0 ? bestMatch : null;
+    }
 
     if (selectedImage.isNotEmpty && !imageOptions.contains(selectedImage)) {
       imageOptions.add(selectedImage);
@@ -1329,6 +1355,12 @@ class CardsLoansView extends ConsumerWidget {
                         const SizedBox(height: 16),
                         TextField(
                           controller: nameController,
+                          onChanged: (val) {
+                            final match = findMatchingImage(val);
+                            if (match != null && match != selectedImage) {
+                              setState(() => selectedImage = match);
+                            }
+                          },
                           decoration: const InputDecoration(
                             labelText: 'Card Name (e.g. HDFC Regalia)',
                             border: OutlineInputBorder(),
